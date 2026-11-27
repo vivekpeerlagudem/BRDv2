@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { AnthropicAiProvider, type AnthropicMessagesClient } from './anthropic.ts';
 import { MockAiProvider } from './mock-ai.ts';
-import { type FetchLike, OpenAiCompatibleProvider, simplifySchema, toWireMessages } from './openai-compatible.ts';
+import { type FetchLike, OpenAiCompatibleProvider, parseResetMs, simplifySchema, toWireMessages } from './openai-compatible.ts';
 import type { AiConverseRequest, AiMessage } from './ports.ts';
 
 const KEY = 'test-key-not-real-0123456789';
@@ -172,6 +172,109 @@ describe('OpenAI-compatible driver', () => {
     const unset = new OpenAiCompatibleProvider({});
     expect(unset.status().configured).toBe(false);
     await expect(unset.converse(request())).rejects.toMatchObject({ kind: 'auth' });
+  });
+
+  it('reads the x-ratelimit reset format', () => {
+    expect(parseResetMs('990ms')).toBe(990);
+    expect(parseResetMs('7.66s')).toBeCloseTo(7660);
+    expect(parseResetMs('1m26.4s')).toBeCloseTo(86_400);
+    expect(parseResetMs('2h3m')).toBe(7_380_000);
+    expect(parseResetMs(null)).toBeNaN();
+  });
+
+  describe('rate-limit pacing (x-ratelimit-* headers, e.g. Groq free tier)', () => {
+    const ok = (headers: Record<string, string>) =>
+      json({ model: 'm', choices: [{ finish_reason: 'stop', message: { content: 'OK' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }, 200, headers);
+    const clock = () => {
+      const c = { t: 1_000_000, slept: [] as number[] };
+      return {
+        c,
+        now: () => c.t,
+        sleep: async (ms: number) => {
+          c.slept.push(ms);
+          c.t += ms;
+        },
+      };
+    };
+
+    it('waits until the per-minute token budget has room, and not when it has', async () => {
+      const { c, now, sleep } = clock();
+      const replies = [
+        ok({ 'x-ratelimit-limit-tokens': '8000', 'x-ratelimit-remaining-tokens': '100', 'x-ratelimit-remaining-requests': '990' }),
+        ok({ 'x-ratelimit-limit-tokens': '8000', 'x-ratelimit-remaining-tokens': '7900', 'x-ratelimit-remaining-requests': '989' }),
+        ok({}),
+      ];
+      const provider = new OpenAiCompatibleProvider({
+        baseUrl: 'https://llm.example/v1',
+        apiKey: KEY,
+        fetch: async () => replies.shift() as Response,
+        now,
+        sleep,
+      });
+      await provider.converse(request({ timeoutMs: 60_000 }));
+      expect(c.slept).toEqual([]); // nothing known yet
+      await provider.converse(request({ timeoutMs: 60_000 }));
+      expect(c.slept).toHaveLength(1); // 100 tokens left: waits for the budget to refill
+      expect(c.slept[0]).toBeGreaterThan(250);
+      expect(c.slept[0]).toBeLessThan(10_000);
+      await provider.converse(request({ timeoutMs: 60_000 }));
+      expect(c.slept).toHaveLength(1); // 7,900 left: no wait
+    });
+
+    it('on 429 waits the time the provider asks, then retries; a long wait fails at once without retrying', async () => {
+      const { c, now, sleep } = clock();
+      let calls = 0;
+      const provider = new OpenAiCompatibleProvider({
+        baseUrl: 'https://llm.example/v1',
+        apiKey: KEY,
+        now,
+        sleep,
+        fetch: async () => (++calls === 1 ? json({}, 429, { 'retry-after': '7' }) : ok({})),
+      });
+      await expect(provider.converse(request({ timeoutMs: 60_000 }))).resolves.toMatchObject({ stopReason: 'end' });
+      expect(calls).toBe(2);
+      expect(c.slept).toEqual([7250]);
+
+      let daily = 0;
+      const exhausted = new OpenAiCompatibleProvider({
+        baseUrl: 'https://llm.example/v1',
+        apiKey: KEY,
+        now,
+        sleep,
+        fetch: async () => {
+          daily++;
+          return json({}, 429, { 'retry-after': '3600' });
+        },
+      });
+      await expect(exhausted.converse(request({ timeoutMs: 60_000 }))).rejects.toMatchObject({ kind: 'rate_limited' });
+      expect(daily).toBe(1); // no retry loop
+    });
+
+    it('fails fast when the request budget is used up until a reset far away', async () => {
+      const { now, sleep } = clock();
+      const replies = [
+        ok({
+          'x-ratelimit-limit-tokens': '8000',
+          'x-ratelimit-remaining-tokens': '8000',
+          'x-ratelimit-remaining-requests': '0',
+          'x-ratelimit-reset-requests': '2h',
+        }),
+      ];
+      let sent = 0;
+      const provider = new OpenAiCompatibleProvider({
+        baseUrl: 'https://llm.example/v1',
+        apiKey: KEY,
+        now,
+        sleep,
+        fetch: async () => {
+          sent++;
+          return replies.shift() ?? ok({});
+        },
+      });
+      await provider.converse(request({ timeoutMs: 60_000 }));
+      await expect(provider.converse(request({ timeoutMs: 60_000 }))).rejects.toMatchObject({ kind: 'rate_limited' });
+      expect(sent).toBe(1);
+    });
   });
 
   it('marks unparseable tool arguments instead of guessing', async () => {

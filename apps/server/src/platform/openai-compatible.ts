@@ -127,6 +127,31 @@ export function mapHttpError(status: number, retryAfter: string | null, requestI
   return new AiProviderError('bad_request', 'The AI provider rejected the request', base);
 }
 
+/** "1m26.4s", "990ms", "7.66s", "2h3m" → milliseconds (the x-ratelimit-reset-* header format). NaN when unreadable. */
+export function parseResetMs(value: string | null): number {
+  if (!value) return Number.NaN;
+  if (/^\d+(\.\d+)?$/.test(value.trim())) return Number(value) * 1000;
+  let ms = 0;
+  let matched = false;
+  for (const m of value.matchAll(/(\d+(?:\.\d+)?)(ms|h|m|s)/g)) {
+    matched = true;
+    const n = Number(m[1]);
+    ms += m[2] === 'ms' ? n : m[2] === 's' ? n * 1000 : m[2] === 'm' ? n * 60_000 : n * 3_600_000;
+  }
+  return matched ? ms : Number.NaN;
+}
+
+/** What the provider's x-ratelimit-* headers last said for one model. */
+interface Budget {
+  tokenLimit: number;
+  tokensLeft: number;
+  tokensAt: number;
+  requestsLeft: number;
+  requestsResetAt: number;
+}
+/** Waiting longer than this for a per-minute budget is not done inside one call; the caller gets rate_limited. */
+const MAX_PACE_WAIT_MS = 60_000;
+
 interface Options {
   baseUrl?: string | undefined;
   apiKey?: string | undefined;
@@ -134,6 +159,9 @@ interface Options {
   defaultModel?: string | undefined;
   reasoningEffort?: string | undefined;
   fetch?: FetchLike;
+  /** Test seams for the rate-limit pacing. */
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
 }
 
 export class OpenAiCompatibleProvider implements AiProvider {
@@ -144,6 +172,9 @@ export class OpenAiCompatibleProvider implements AiProvider {
   private readonly defaultModel: string | undefined;
   private readonly reasoningEffort: string | undefined;
   private readonly fetchImpl: FetchLike;
+  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly now: () => number;
+  private readonly budgets = new Map<string, Budget>();
 
   constructor(opts: Options) {
     this.baseUrl = (opts.baseUrl ?? '').replace(/\/+$/, '');
@@ -151,6 +182,46 @@ export class OpenAiCompatibleProvider implements AiProvider {
     this.defaultModel = opts.defaultModel;
     this.reasoningEffort = opts.reasoningEffort;
     this.fetchImpl = opts.fetch ?? ((url, init) => fetch(url, init));
+    this.sleep = opts.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.now = opts.now ?? (() => Date.now());
+  }
+
+  /** Remembers the x-ratelimit-* headers of a response (providers that do not send them are never paced). */
+  private noteBudget(model: string, h: Headers): void {
+    const limit = Number(h.get('x-ratelimit-limit-tokens'));
+    const left = Number(h.get('x-ratelimit-remaining-tokens'));
+    const reqLeft = Number(h.get('x-ratelimit-remaining-requests'));
+    const reqReset = parseResetMs(h.get('x-ratelimit-reset-requests'));
+    if (!Number.isFinite(limit) || !Number.isFinite(left) || limit <= 0) return;
+    this.budgets.set(model, {
+      tokenLimit: limit,
+      tokensLeft: left,
+      tokensAt: this.now(),
+      requestsLeft: Number.isFinite(reqLeft) ? reqLeft : Number.POSITIVE_INFINITY,
+      requestsResetAt: this.now() + (Number.isFinite(reqReset) ? reqReset : 0),
+    });
+  }
+
+  /**
+   * Milliseconds to wait before sending `estimate` tokens to `model` so the per-minute token budget is not exceeded.
+   * The budget refills evenly over a minute (limit / 60 s). Throws rate_limited when the wait would be too long or
+   * the request budget is used up (e.g. the daily request limit), instead of waiting or failing at the provider.
+   */
+  private paceMs(model: string, estimate: number): number {
+    const b = this.budgets.get(model);
+    if (!b) return 0;
+    const now = this.now();
+    if (b.requestsLeft <= 0 && b.requestsResetAt > now) {
+      const wait = b.requestsResetAt - now;
+      if (wait > MAX_PACE_WAIT_MS) throw new AiProviderError('rate_limited', 'The AI provider request limit is used up', { retryAfterMs: wait });
+      return wait;
+    }
+    const refilled = Math.min(b.tokenLimit, b.tokensLeft + ((now - b.tokensAt) / 60_000) * b.tokenLimit);
+    const need = Math.min(estimate, b.tokenLimit) - refilled;
+    if (need <= 0) return 0;
+    const wait = Math.ceil((need / b.tokenLimit) * 60_000) + 250;
+    if (wait > MAX_PACE_WAIT_MS) throw new AiProviderError('rate_limited', 'The AI provider token limit is used up', { retryAfterMs: wait });
+    return wait;
   }
 
   status(): AiProviderStatus {
@@ -171,31 +242,55 @@ export class OpenAiCompatibleProvider implements AiProvider {
     return /^claude-/.test(requested) && this.defaultModel ? this.defaultModel : requested;
   }
 
+  /**
+   * Sends one request. Rate limits (providers that send x-ratelimit-* headers, e.g. Groq's free tier): waits until
+   * the per-minute token budget has room for this request, and on a 429 waits the time the provider asks for
+   * (retry-after, at most 60 s) and tries again, at most twice — never a fast loop. A longer wait (a daily limit)
+   * or a wait that does not fit the call's timeout fails at once with rate_limited.
+   */
   private async post(body: Json, timeoutMs: number, outer?: AbortSignal): Promise<Response> {
     if (!this.baseUrl || !this.apiKey) throw new AiProviderError('auth', 'The AI provider is not configured');
-    const timeout = AbortSignal.timeout(Math.max(1, Math.round(timeoutMs))); // must be a whole number of ms
-    const signal = outer ? AbortSignal.any([timeout, outer]) : timeout;
-    let res: Response;
-    try {
-      res = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${this.apiKey}` },
-        body: JSON.stringify(body),
-        signal,
-      });
-    } catch (error) {
-      const name = (error as { name?: string } | null)?.name;
-      if (name === 'TimeoutError' || name === 'AbortError') throw new AiProviderError('timeout', 'The AI provider did not answer in time');
-      throw new AiProviderError('network', 'Could not reach the AI provider');
-    }
-    if (!res.ok) {
+    const model = String(body.model);
+    const payload = JSON.stringify(body);
+    const estimate = Math.ceil(payload.length / 3.5) + 200; // prompt tokens (rough) plus a small answer
+    const deadline = this.now() + timeoutMs;
+    const wait = async (ms: number, failure?: AiProviderError) => {
+      if (ms <= 0) return;
+      if (this.now() + ms > deadline - 2_000)
+        throw failure ?? new AiProviderError('rate_limited', 'The AI provider is rate limiting requests', { retryAfterMs: ms });
+      await this.sleep(ms);
+    };
+    for (let attempt = 1; ; attempt++) {
+      await wait(this.paceMs(model, estimate));
+      const left = Math.max(1, Math.round(deadline - this.now())); // must be a whole number of ms
+      const timeout = AbortSignal.timeout(left);
+      const signal = outer ? AbortSignal.any([timeout, outer]) : timeout;
+      let res: Response;
+      try {
+        res = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${this.apiKey}` },
+          body: payload,
+          signal,
+        });
+      } catch (error) {
+        const name = (error as { name?: string } | null)?.name;
+        if (name === 'TimeoutError' || name === 'AbortError') throw new AiProviderError('timeout', 'The AI provider did not answer in time');
+        throw new AiProviderError('network', 'Could not reach the AI provider');
+      }
+      if (res.headers) this.noteBudget(model, res.headers);
+      if (res.ok) return res;
       // The response body is NOT included: it can echo request content. Status and request id are enough to diagnose.
       try {
         await res.body?.cancel();
       } catch {}
-      throw mapHttpError(res.status, res.headers.get('retry-after'), res.headers.get('x-request-id') ?? undefined);
+      const retryAfter = res.headers?.get('retry-after') ?? null;
+      const error = mapHttpError(res.status, retryAfter, res.headers?.get('x-request-id') ?? undefined);
+      const seconds = retryAfter ? Number(retryAfter) : Number.NaN;
+      // Retry a 429 only when the provider says how long to wait and it is a short (per-minute) wait.
+      if (res.status !== 429 || attempt >= 3 || !Number.isFinite(seconds) || seconds * 1000 > MAX_PACE_WAIT_MS) throw error;
+      await wait(Math.ceil(seconds * 1000) + 250, error);
     }
-    return res;
   }
 
   private baseBody(model: string, maxTokens: number): Json {
