@@ -67,6 +67,7 @@ const FLAG_TEXT: Record<string, string> = {
   outside_text_looked_like_instructions: 'Some text in these records was written like an instruction. The Copilot treated it as information only.',
   links_or_images_removed: 'Links or images were removed from the answer.',
   unverified_figures: 'Some figures could not be checked against CRM data.',
+  ai_summary_unavailable: 'The AI could not finish, so these are the CRM facts the Copilot looked up, without an AI summary.',
 };
 
 export function CopilotPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -196,12 +197,15 @@ export function CopilotPanel({ open, onClose }: { open: boolean; onClose: () => 
                 {t.done ? readable(t.answer, t.sources) : t.answer}
               </p>
             )}
-            {t.flags.map((f) => (
-              <p key={f} className="flex items-start gap-1.5 text-xs text-warn">
-                <CircleAlert className="mt-0.5 size-3 shrink-0" aria-hidden />
-                {FLAG_TEXT[f] ?? f}
-              </p>
-            ))}
+            {/* Only flags with a readable text are shown; internal markers (e.g. refused_by_rule) are not. */}
+            {t.flags
+              .filter((f) => FLAG_TEXT[f])
+              .map((f) => (
+                <p key={f} className="flex items-start gap-1.5 text-xs text-warn">
+                  <CircleAlert className="mt-0.5 size-3 shrink-0" aria-hidden />
+                  {FLAG_TEXT[f]}
+                </p>
+              ))}
             {t.actions.map((a) => (
               <ActionCard key={a.id} action={a} />
             ))}

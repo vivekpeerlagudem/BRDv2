@@ -250,6 +250,28 @@ Resume rule: read this file, continue from the next unfinished milestone, update
 61. **Number questions (2fbf8d9)**: the first step of a figure question must call a tool (tool_choice "required"),
     and a completeness check asks for one rewrite when an asked-for figure that a tool returned is missing (pipeline
     value, weighted forecast, won revenue, win rate, a count). Targets N01, N04, N05, N09, L08. Not yet measured live.
+62. **Browser review fix (2026-11-27 14:07 UTC, Tony Stark: "How did we do this week" → "The AI service is
+    unavailable", shown twice).** Cause: gpt-oss-120b had used Groq's 200,000 free tokens per day (Used 199,228; the
+    per-minute budget was full). No eval or script was running. The failed run: agent_run AI_PROVIDER_UNAVAILABLE,
+    its step ai_usage error_code rate_limited, after sales_brief_latest had returned. Changes:
+    - .env.local: AI_MODEL_MAIN=openai/gpt-oss-20b, AI_MODEL_FAST=qwen/qwen3.8-27b (both tool calling, both with
+      quota; separate daily budgets). 120b is kept commented out to switch back.
+    - Chat: a 429 whose retry-after is at most 20 s shows "AI is busy, retrying in N s…" and is retried (at most 2 per
+      question, within its time limit); the adapter no longer retries 429s silently (option retryRateLimits, off),
+      and its pacing waits are reported through onWait as the same status line.
+    - If the AI fails after tools returned data, the answer is the CRM facts written by code ("AI summary unavailable
+      — here are the facts from the CRM."; Sales Brief: week, new leads, deals won, revenue won, deals lost, win
+      rate, open pipeline with last week, top 3 findings), with source chips, flag ai_summary_unavailable, run error
+      code AI_BUSY or AI_PROVIDER_UNAVAILABLE. Never outside text.
+    - 429 message: "The AI is busy right now (usage limit). Try again in about a minute." (code AI_BUSY); outages
+      keep the generic message. An error is shown ONCE (the error event / red box); the answer is left empty.
+    - The panel shows only flags that have a readable text (internal markers were shown as raw slugs).
+    - Server tests are pinned to AI_PROVIDER=fake in apps/server/vitest.config.ts: with AI_PROVIDER=openai in
+      .env.local, lifecycle.integration.test.ts (which does not pin the provider) called Groq during one pnpm verify
+      run (a few proposal-drafting requests on gpt-oss-20b, demo test data only). pnpm verify: 469/469.
+63. **RULE: while someone is using the app on a free-tier provider, never run an eval, live checks or proof
+    scripts against the same model.** Run them on a different model (its own daily budget), on the simulator, or
+    after the review. Reseeds during that time: `AI_PROVIDER=fake pnpm db:seed:avengers` (decision 59).
 
 ## Open issues
 

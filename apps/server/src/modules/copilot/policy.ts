@@ -19,6 +19,9 @@ export const CAPS = {
   maxSeconds: 60,
   /** With AI_FREE_TIER=true: a question may wait for the provider's next per-minute token window. */
   maxSecondsFreeTier: 180,
+  /** HTTP 429 with a short wait: the chat retries (status "AI is busy, retrying in N s"), at most this often per question. */
+  busyRetries: 2,
+  busyRetryMaxMs: 20_000,
   maxAutoWritesChat: 5,
   maxAutoWritesBackground: 20,
   maxInputTokens: 250_000,

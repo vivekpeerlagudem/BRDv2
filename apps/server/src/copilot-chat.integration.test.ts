@@ -304,6 +304,50 @@ describe.skipIf(!hasTestDb())('Copilot chat, read-only (PostgreSQL integration)'
     expect((await kit.call('spidey', 'GET', '/deals?limit=1')).status).toBe(200);
   });
 
+  it('review fix: a short "AI busy" (429) is retried with a status line, then the answer comes', async () => {
+    kit.ai.enqueueConverse(new AiProviderError('rate_limited', 'busy', { retryAfterMs: 1000 }), { text: 'All quiet today.' });
+    const r = await ask('spidey', 'anything for me?');
+    expect(texts(r.events, 'status').map((e) => e.data.text)).toContain('AI is busy, retrying in 1 s…');
+    expect(texts(r.events, 'error')).toHaveLength(0);
+    expect(r.done).toMatchObject({ status: 'completed', answer: 'All quiet today.' });
+  });
+
+  it('review fix: busy twice after tools returned data → the CRM facts, labelled, with source chips (no error)', async () => {
+    const busy = () => new AiProviderError('rate_limited', 'busy', { retryAfterMs: 1000 });
+    kit.ai.enqueueConverse({ toolCalls: [{ name: 'list_deals', input: { status: 'open', limit: 3 } }] }, busy(), busy(), busy());
+    const r = await ask('spidey', 'Show my open deals');
+    expect(texts(r.events, 'status').filter((e) => /AI is busy, retrying in/.test(e.data.text))).toHaveLength(2); // max 2 retries
+    expect(texts(r.events, 'error')).toHaveLength(0);
+    expect(r.done.status).toBe('completed');
+    expect(r.done.answer).toMatch(/^AI summary unavailable — here are the facts from the CRM\./);
+    expect(r.done.answer).toMatch(/\[D\d+\]/);
+    expect(r.done.sources.length).toBeGreaterThan(0);
+    expect(r.done.flags).toContain('ai_summary_unavailable');
+    const [run] = await kit.ctx.db.select().from(agentRun).where(eq(agentRun.id, r.done.runId));
+    expect(run?.errorCode).toBe('AI_BUSY');
+  });
+
+  it('review fix: busy with nothing looked up → the busy message ONCE (error event only, not repeated as the answer)', async () => {
+    const busy = () => new AiProviderError('rate_limited', 'busy', { retryAfterMs: 60_000 }); // too long to wait
+    kit.ai.enqueueConverse(busy());
+    const r = await ask('spidey', 'anything for me?');
+    const errors = texts(r.events, 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.data).toMatchObject({ code: 'AI_BUSY', message: 'The AI is busy right now (usage limit). Try again in about a minute.' });
+    expect(r.done.answer).toBe('');
+    expect(
+      texts(r.events, 'delta')
+        .map((e) => e.data.text)
+        .join(''),
+    ).not.toContain('busy');
+    // A real outage keeps the generic message.
+    kit.ai.reset();
+    kit.ai.enqueueConverse(new AiProviderError('server_error', 'boom'), new AiProviderError('server_error', 'boom'));
+    const down = await ask('spidey', 'anything for me?');
+    expect(texts(down.events, 'error')[0]?.data).toMatchObject({ code: 'AI_PROVIDER_UNAVAILABLE' });
+    expect(down.done.answer).toBe('');
+  });
+
   it('fix a: the open record and every record a tool used are source chips, even when the answer names none', async () => {
     // The model reads the open deal and a second record, then answers without any alias or name.
     kit.ai.enqueueConverse(

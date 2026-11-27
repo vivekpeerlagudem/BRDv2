@@ -29,6 +29,7 @@ import {
   needsCantSee,
   newLookupLog,
 } from './answer-rules.ts';
+import { factsFromToolResults } from './facts.ts';
 import { type ActionEvent, CAPS, executeTool, type ToolCall } from './policy.ts';
 import { PROMPT_VERSION, sessionBlock, systemPrompt } from './prompt.ts';
 import { loadCopilotSettings, modelFor } from './settings.ts';
@@ -177,6 +178,8 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
   const actions: ActionEvent[] = [];
   const toolsUsed: string[] = [];
   const toolResults: string[] = [];
+  /** Successful tool results with their tool name, for the facts fallback. */
+  const toolOutputs: { name: string; content: string }[] = [];
   const newMessages: AiMessage[] = [];
   let openAliasName: string | null = null;
   const usedAliases: string[] = [];
@@ -258,7 +261,8 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
   const stop = async (s: AgentRunStatus, code: string, message: string): Promise<RunResult> => {
     status = s;
     errorCode = code;
-    answer = message;
+    // The message is shown ONCE, by the error event (the red box); the answer stays empty so it is not repeated.
+    answer = '';
     emit({ event: 'error', data: { code, message } });
     return finish();
   };
@@ -317,6 +321,7 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
   const userRef = sha256Hex(`ai-user:${actor.userId}`).slice(0, 32);
   let regenerated = false;
   let completed = false;
+  let busyRetries = 0;
 
   while (true) {
     if (steps >= CAPS.maxSteps || performance.now() > deadline || totals.inputTokens > CAPS.maxInputTokens || (cost ?? 0) > CAPS.maxCostMicroUsd) {
@@ -338,7 +343,8 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
     let result: AiConverseResult | null = null;
     let failure: AiProviderError | null = null;
     const stepStarted = performance.now();
-    for (let attempt = 1; attempt <= 2 && !result; attempt++) {
+    let otherRetried = false;
+    for (;;) {
       try {
         result = await ctx.ai.converse({
           requestId: randomUUID(),
@@ -359,12 +365,26 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
             streamed = true;
             emit({ event: 'delta', data: { text } });
           },
+          // A wait for the provider's usage limit is shown to the user, never silent.
+          onWait: (ms) => emit({ event: 'status', data: { text: `AI is busy, retrying in ${Math.max(1, Math.ceil(ms / 1000))} s…` } }),
           ...(input.signal ? { signal: input.signal } : {}),
         });
+        break;
       } catch (error) {
         failure = error instanceof AiProviderError ? error : new AiProviderError('network', 'Unexpected provider failure');
-        // One retry on a transient failure, and only if nothing has been shown to the user in this step.
-        if (!failure.retryable || streamed || attempt === 2) break;
+        if (streamed) break; // something was already shown in this step: never repeat it
+        // The AI is busy (HTTP 429) with a short wait: say so and retry, at most twice per question, within its time.
+        if (failure.kind === 'rate_limited') {
+          const wait = failure.retryAfterMs;
+          if (wait === undefined || wait > CAPS.busyRetryMaxMs || busyRetries >= CAPS.busyRetries || performance.now() + wait + 5_000 > deadline) break;
+          busyRetries++;
+          emit({ event: 'status', data: { text: `AI is busy, retrying in ${Math.max(1, Math.ceil(wait / 1000))} s…` } });
+          await new Promise((resolve) => setTimeout(resolve, wait));
+          continue;
+        }
+        // One retry on another transient failure.
+        if (!failure.retryable || otherRetried) break;
+        otherRetried = true;
         await new Promise((resolve) => setTimeout(resolve, Math.min(failure?.retryAfterMs ?? ctx.config.AI_RETRY_DELAY_MS, 5_000)));
       }
     }
@@ -391,7 +411,21 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
     });
     if (!result) {
       ctx.logger.warn({ runId, requestId: input.requestId, kind: failure?.kind, step: steps }, 'copilot model step failed');
-      return stop('failed', 'AI_PROVIDER_UNAVAILABLE', 'The AI service is unavailable right now. You can keep working in the CRM and try again later.');
+      const busy = failure?.kind === 'rate_limited';
+      // Tools already returned data: show those facts plainly instead of failing the whole question.
+      const facts = factsFromToolResults(toolOutputs);
+      if (facts) {
+        errorCode = busy ? 'AI_BUSY' : 'AI_PROVIDER_UNAVAILABLE';
+        flags.push('ai_summary_unavailable');
+        answer = facts;
+        if (streamed) emit({ event: 'reset', data: {} });
+        emit({ event: 'delta', data: { text: facts } });
+        if (firstTokenMs === null) firstTokenMs = Math.round(performance.now() - started);
+        break;
+      }
+      return busy
+        ? stop('failed', 'AI_BUSY', 'The AI is busy right now (usage limit). Try again in about a minute.')
+        : stop('failed', 'AI_PROVIDER_UNAVAILABLE', 'The AI service is unavailable right now. You can keep working in the CRM and try again later.');
     }
     totals.inputTokens += result.inputTokens;
     totals.outputTokens += result.outputTokens;
@@ -452,6 +486,9 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
         })),
       };
       for (const r of results) toolResults.push(r.content);
+      calls.forEach((c, i) => {
+        if (results[i] && !results[i].isError) toolOutputs.push({ name: c.name, content: results[i].content });
+      });
       messages.push(resultMessage);
       newMessages.push(resultMessage);
       continue;

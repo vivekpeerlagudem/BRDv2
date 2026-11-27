@@ -166,6 +166,8 @@ interface Options {
   /** Test seams for the rate-limit pacing. */
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  /** Retry an HTTP 429 inside the adapter (silently). Off by default: the Copilot chat retries itself and tells the user. */
+  retryRateLimits?: boolean;
 }
 
 export class OpenAiCompatibleProvider implements AiProvider {
@@ -179,6 +181,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => number;
   private readonly budgets = new Map<string, Budget>();
+  private readonly retryRateLimits: boolean;
 
   constructor(opts: Options) {
     this.baseUrl = (opts.baseUrl ?? '').replace(/\/+$/, '');
@@ -188,6 +191,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
     this.fetchImpl = opts.fetch ?? ((url, init) => fetch(url, init));
     this.sleep = opts.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.now = opts.now ?? (() => Date.now());
+    this.retryRateLimits = opts.retryRateLimits ?? false;
   }
 
   /** Remembers the x-ratelimit-* headers of a response (providers that do not send them are never paced). */
@@ -252,7 +256,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
    * fails at once with rate_limited. Pacing waits do not count against the call's timeout (it starts after the wait);
    * the 429 retry waits together must fit in it.
    */
-  private async post(body: Json, timeoutMs: number, outer?: AbortSignal): Promise<Response> {
+  private async post(body: Json, timeoutMs: number, outer?: AbortSignal, onWait?: (ms: number) => void): Promise<Response> {
     if (!this.baseUrl || !this.apiKey) throw new AiProviderError('auth', 'The AI provider is not configured');
     const model = String(body.model);
     const payload = JSON.stringify(body);
@@ -260,7 +264,10 @@ export class OpenAiCompatibleProvider implements AiProvider {
     let retryWaited = 0;
     for (let attempt = 1; ; attempt++) {
       const pace = this.paceMs(model, estimate);
-      if (pace > 0) await this.sleep(pace);
+      if (pace > 0) {
+        onWait?.(pace);
+        await this.sleep(pace);
+      }
       const timeout = AbortSignal.timeout(Math.max(1, Math.round(timeoutMs))); // must be a whole number of ms
       const signal = outer ? AbortSignal.any([timeout, outer]) : timeout;
       let res: Response;
@@ -286,7 +293,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
       const error = mapHttpError(res.status, retryAfter, res.headers?.get('x-request-id') ?? undefined);
       const seconds = retryAfter ? Number(retryAfter) : Number.NaN;
       // Retry a 429 only when the provider says how long to wait and it is a short (per-minute) wait.
-      if (res.status !== 429 || attempt >= 3 || !Number.isFinite(seconds) || seconds * 1000 > MAX_PACE_WAIT_MS) throw error;
+      if (!this.retryRateLimits || res.status !== 429 || attempt >= 3 || !Number.isFinite(seconds) || seconds * 1000 > MAX_PACE_WAIT_MS) throw error;
       const ms = Math.ceil(seconds * 1000) + 250;
       if (retryWaited + ms > timeoutMs - 2_000) throw error;
       retryWaited += ms;
@@ -358,7 +365,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
         : {}),
       ...(stream ? { stream: true, stream_options: { include_usage: true } } : {}),
     };
-    const res = await this.post(body, req.timeoutMs, req.signal);
+    const res = await this.post(body, req.timeoutMs, req.signal, req.onWait);
     const requestId = res.headers.get('x-request-id') ?? undefined;
     const ids = requestId ? { providerRequestId: requestId } : {};
 

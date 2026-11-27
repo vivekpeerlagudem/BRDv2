@@ -302,7 +302,7 @@ describe('OpenAI-compatible driver', () => {
       expect(c.slept).toEqual([60_000]); // waited for the budget, outside the call's 60 s timeout
     });
 
-    it('on 429 waits the time the provider asks, then retries; a long wait fails at once without retrying', async () => {
+    it('with retryRateLimits, on 429 waits the time the provider asks, then retries; a long wait fails at once without retrying', async () => {
       const { c, now, sleep } = clock();
       let calls = 0;
       const provider = new OpenAiCompatibleProvider({
@@ -310,6 +310,7 @@ describe('OpenAI-compatible driver', () => {
         apiKey: KEY,
         now,
         sleep,
+        retryRateLimits: true,
         fetch: async () => (++calls === 1 ? json({}, 429, { 'retry-after': '7' }) : ok({})),
       });
       await expect(provider.converse(request({ timeoutMs: 60_000 }))).resolves.toMatchObject({ stopReason: 'end' });
@@ -322,6 +323,7 @@ describe('OpenAI-compatible driver', () => {
         apiKey: KEY,
         now,
         sleep,
+        retryRateLimits: true,
         fetch: async () => {
           daily++;
           return json({}, 429, { 'retry-after': '3600' });
@@ -329,6 +331,27 @@ describe('OpenAI-compatible driver', () => {
       });
       await expect(exhausted.converse(request({ timeoutMs: 60_000 }))).rejects.toMatchObject({ kind: 'rate_limited' });
       expect(daily).toBe(1); // no retry loop
+    });
+
+    it('by default a 429 is returned at once with retry-after (the chat retries and tells the user), and pacing waits are reported', async () => {
+      const { c, now, sleep } = clock();
+      let calls = 0;
+      const provider = new OpenAiCompatibleProvider({
+        baseUrl: 'https://llm.example/v1',
+        apiKey: KEY,
+        now,
+        sleep,
+        fetch: async () =>
+          ++calls === 1 ? json({}, 429, { 'retry-after': '7' }) : ok({ 'x-ratelimit-limit-tokens': '8000', 'x-ratelimit-remaining-tokens': '0' }),
+      });
+      await expect(provider.converse(request({ timeoutMs: 60_000 }))).rejects.toMatchObject({ kind: 'rate_limited', retryAfterMs: 7000 });
+      expect(calls).toBe(1);
+      expect(c.slept).toEqual([]);
+      await provider.converse(request({ timeoutMs: 60_000 })); // learns: 0 tokens left this minute
+      const waits: number[] = [];
+      await provider.converse(request({ timeoutMs: 60_000, onWait: (ms) => waits.push(ms) }));
+      expect(waits).toHaveLength(1);
+      expect(c.slept).toEqual(waits);
     });
 
     it('fails fast when the request budget is used up until a reset far away', async () => {

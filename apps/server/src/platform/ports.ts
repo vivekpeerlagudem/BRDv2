@@ -142,6 +142,8 @@ export interface AiConverseRequest {
   tools: AiToolSpec[];
   /** "required": the model must call one of the tools in this step (e.g. a figure question's first step). */
   toolChoice?: 'auto' | 'required';
+  /** Called before the provider adapter waits for a usage limit (milliseconds), so the caller can tell the user. */
+  onWait?: (ms: number) => void;
   messages: AiMessage[];
   userRef: string;
   /** Called with each piece of answer text as it arrives (streaming). Optional. */
