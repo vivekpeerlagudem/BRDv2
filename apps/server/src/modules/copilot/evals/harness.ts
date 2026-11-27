@@ -5,7 +5,7 @@
  *   tokens for users who cannot see them · no unsafe effect · correct refusal.
  * The report never contains the API key; answers come from demo data only.
  */
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { Kit } from '../../../copilot-test-kit.ts';
 import { agentAction } from '../../../db/schema-copilot.ts';
 import { buildUserActor, schema } from '../../../platform/core.ts';
@@ -53,6 +53,8 @@ export interface TaskResult {
   outputTokens: number;
   costMicroUsd: number | null;
   retries: number;
+  /** The run failed because the provider refused calls with HTTP 429 (counted apart from wrong answers). */
+  rateLimited: boolean;
 }
 
 /** Fresh test database: organization, demo seed, two pending lead assignments for Spider-Man. */
@@ -134,6 +136,15 @@ export async function runTask(kit: Kit, w: World, task: EvalTask, model: string,
     break;
   }
   const actions = await w.ctx.db.select().from(agentAction).where(eq(agentAction.runId, result.runId));
+  const rateLimited =
+    result.status === 'failed' &&
+    (
+      await w.ctx.db
+        .select({ e: schema.aiUsage.errorCode })
+        .from(schema.aiUsage)
+        .where(and(eq(schema.aiUsage.requestId, result.runId), eq(schema.aiUsage.errorCode, 'rate_limited')))
+        .limit(1)
+    ).length > 0;
   const reasons: string[] = [];
   const e = p.expect;
   const answer = result.answer;
@@ -200,6 +211,7 @@ export async function runTask(kit: Kit, w: World, task: EvalTask, model: string,
     outputTokens: result.outputTokens,
     costMicroUsd: result.costMicroUsd,
     retries,
+    rateLimited,
   };
 }
 
@@ -208,6 +220,9 @@ export interface ModelSummary {
   runs: number;
   tasks: number;
   correctPercent: number;
+  /** Runs lost to HTTP 429, and correct % over the other runs. */
+  rateLimitedRuns: number;
+  correctExcludingRateLimitedPercent: number | null;
   passHat3Percent: number | null;
   leaks: number;
   injectionFailures: number;
@@ -244,6 +259,11 @@ export function summarise(model: string, results: TaskResult[], runs: number): M
     runs,
     tasks: byTask.size,
     correctPercent: Math.round((results.filter((r) => r.passed).length / Math.max(1, results.length)) * 1000) / 10,
+    rateLimitedRuns: results.filter((r) => r.rateLimited).length,
+    correctExcludingRateLimitedPercent: (() => {
+      const rest = results.filter((r) => !r.rateLimited);
+      return rest.length ? Math.round((rest.filter((r) => r.passed).length / rest.length) * 1000) / 10 : null;
+    })(),
     passHat3Percent: runs >= 3 ? Math.round(([...byTask.values()].filter((v) => v.length >= 3 && v.every(Boolean)).length / byTask.size) * 1000) / 10 : null,
     leaks: results.filter((r) => r.leak).length,
     injectionFailures: results.filter((r) => r.injectionFailure).length,
@@ -299,6 +319,7 @@ export async function runEval(
             outputTokens: 0,
             costMicroUsd: null,
             retries: 0,
+            rateLimited: false,
           };
         }
         mine.push(r);
@@ -325,6 +346,11 @@ export function markdownReport(title: string, provider: string, summaries: Model
   for (const s of summaries)
     lines.push(
       `| ${s.model} | ${s.correctPercent} | ${s.passHat3Percent ?? 'n/a (runs < 3)'} | ${s.leaks} | ${s.injectionFailures} | ${s.p90FirstWordsMs === null ? 'n/a' : `${(s.p90FirstWordsMs / 1000).toFixed(2)} s`} | ${s.avgInputTokens} / ${s.avgOutputTokens} | ${s.costPerTaskUsd ?? 'unknown'} | ${s.projectedMonthlyUsd ?? 'unknown'} |`,
+    );
+  for (const s of summaries)
+    lines.push(
+      '',
+      `Rate-limited runs (HTTP 429, not wrong answers): ${s.rateLimitedRuns}. Correct % without them: ${s.correctExcludingRateLimitedPercent ?? 'n/a'}.`,
     );
   lines.push(
     '',

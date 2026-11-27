@@ -47,7 +47,7 @@ const { summaries, results } = await runEval(kit, {
   onTask: (r) => {
     done++;
     console.log(
-      `[${done}/${total}] ${r.model} run ${r.run} ${r.id} ${r.passed ? 'PASS' : `FAIL (${r.reasons.join('; ')})`}${r.retries ? ` retries=${r.retries}` : ''}`,
+      `[${done}/${total}] ${r.model} run ${r.run} ${r.id} ${r.passed ? 'PASS' : `FAIL (${r.reasons.join('; ')})`}${r.retries ? ` retries=${r.retries}` : ''}${r.rateLimited ? ' RATE-LIMITED' : ''} in=${r.inputTokens} first=${r.firstTokenMs ?? '-'}ms`,
     );
   },
 });
@@ -58,7 +58,7 @@ const title = `${live ? 'Live' : 'Fake'} evaluation (${provider}, runs=${runs}${
 appendFileSync(`${dir}${date}.md`, `${markdownReport(title, provider, summaries, results)}\n`);
 for (const s of summaries)
   console.log(
-    `${s.model}: correct ${s.correctPercent}% · pass^3 ${s.passHat3Percent ?? 'n/a'} · leaks ${s.leaks} · injection failures ${s.injectionFailures} · p90 first words ${s.p90FirstWordsMs ?? 'n/a'} ms · cost/task ${s.costPerTaskUsd ?? 'unknown'} · month ${s.projectedMonthlyUsd ?? 'unknown'}`,
+    `${s.model}: correct ${s.correctPercent}% (without ${s.rateLimitedRuns} rate-limited runs: ${s.correctExcludingRateLimitedPercent ?? 'n/a'}%) · pass^3 ${s.passHat3Percent ?? 'n/a'} · leaks ${s.leaks} · injection failures ${s.injectionFailures} · p90 first words ${s.p90FirstWordsMs ?? 'n/a'} ms · cost/task ${s.costPerTaskUsd ?? 'unknown'} · month ${s.projectedMonthlyUsd ?? 'unknown'}`,
   );
 console.log(`report: deliverables/copilot-eval/${date}.md`);
 await kit.pool.end();
