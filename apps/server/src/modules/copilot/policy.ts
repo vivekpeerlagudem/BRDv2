@@ -67,7 +67,13 @@ export async function executeTool(env: ToolEnv, call: ToolCall): Promise<ToolExe
   if (env.turn.toolCalls >= CAPS.maxToolCalls)
     return { content: err('tool_limit_reached', { note: 'Answer now with what you already have.' }), isError: true, outcome: 'limit', tier: tool.tier };
   env.turn.toolCalls++;
-  const parsed = (tool.input as z.ZodObject).strict().safeParse(call.input);
+  // Some models send an empty key for a tool without parameters ({"": ""}): that key carries nothing and is dropped.
+  // Every other unknown key is still rejected (strict).
+  const input =
+    call.input && typeof call.input === 'object' && !Array.isArray(call.input)
+      ? Object.fromEntries(Object.entries(call.input).filter(([k]) => k !== ''))
+      : call.input;
+  const parsed = (tool.input as z.ZodObject).strict().safeParse(input);
   if (!parsed.success) {
     const issues = parsed.error.issues.slice(0, 4).map((i) => `${i.path.join('.') || '(input)'}: ${i.message}`);
     return { content: err('invalid_input', { issues }), isError: true, outcome: 'invalid_input', tier: tool.tier };

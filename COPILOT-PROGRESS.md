@@ -269,6 +269,24 @@ Resume rule: read this file, continue from the next unfinished milestone, update
     - Server tests are pinned to AI_PROVIDER=fake in apps/server/vitest.config.ts: with AI_PROVIDER=openai in
       .env.local, lifecycle.integration.test.ts (which does not pin the provider) called Groq during one pnpm verify
       run (a few proposal-drafting requests on gpt-oss-20b, demo test data only). pnpm verify: 469/469.
+64. **"How is each salesperson doing?" (Tony Stark, 14:27 UTC, gpt-oss-20b): figures right, path slow and noisy.**
+    Verified against SQL (crm_dev, read-only) and reportOverview as Tony: all 9 figures correct (Spider-Man 4 /
+    USD 120,000 / USD 52,800; Black Widow 1 / 36,000 / 28,800; Captain America 2 / 80,000 / 32,000); nobody missing
+    (Tony Stark, the admin, has no deals). Open pipeline and forecast are "now"; the period only affects won/lost.
+    Causes: (1) pipeline_report with owner "D3" (a deal alias as a user) → not_found; (2) list_users with {"": ""} →
+    invalid_input (gpt-oss sends an empty key for a tool without parameters); (3) pipeline_report owner U3 called
+    twice with the same input, then by_owner once; (4) the first answer wrote "$120 000" with a narrow no-break space,
+    so the grounding check read "120" and "000" and asked for a rewrite; the rewrite said "last 90 days" and 90 was
+    flagged and also written into the answer; (5) 8 steps of about 3,400 tokens each against an 8,000-token minute:
+    steps waited 9-28 s each for the budget, 151 s in total, first words at 140 s.
+    Fixes: team_performance tool (one call: per person open deals, pipeline value, weighted forecast, deals won and
+    lost, revenue won, win rate, activities) + team-performance playbook + keywords; an empty key in tool input is
+    dropped before validation; a repeated read with the same input is answered from the first result (still counted
+    toward the cap); digit groups with thin or no-break spaces are one number; period labels ("last 90 days",
+    "90-day") are not checked figures; the unverified-figures warning is shown ONCE, as the yellow line with the
+    figures (summary field `unverified`), not appended to the answer (the existing grounding test now asserts this);
+    money is written "USD 120,000" in answers and in the facts fallback (prompt rule 5, copilot/v3, plus formatMoney
+    on the server); numbers are matched in either form. pnpm verify 476/476.
 63. **RULE: while someone is using the app on a free-tier provider, never run an eval, live checks or proof
     scripts against the same model.** Run them on a different model (its own daily budget), on the simulator, or
     after the review. Reseeds during that time: `AI_PROVIDER=fake pnpm db:seed:avengers` (decision 59).

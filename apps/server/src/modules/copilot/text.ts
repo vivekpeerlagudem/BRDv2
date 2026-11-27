@@ -110,6 +110,34 @@ const normalize = (raw: string): string => {
   const f = frac?.replace(/0+$/, '');
   return f ? `${i}.${f}` : i;
 };
+/**
+ * No-break space, narrow no-break space and thin space: digit-group separators in some locales ("120 000"). Built from
+ * code points (not escapes). A plain space is NOT treated as a separator ("3 100%" stays two numbers).
+ */
+const GROUP_SEPARATORS = String.fromCodePoint(0x00a0, 0x202f, 0x2009);
+const DIGIT_GROUP = new RegExp(String.raw`(\d)[${GROUP_SEPARATORS}](?=\d{3}(?!\d))`, 'g');
+/** "120 000" with a group separator → "120000": a digit group separator does not make two numbers. */
+export const joinDigitGroups = (text: string): string => text.replace(DIGIT_GROUP, '$1');
+
+/**
+ * Money in the organisation's format, as the Sales Brief writes it: "USD 120,000" (decimals only when not .00).
+ * Rewrites "$120000", "$ 120 000.00", "USD 120000.00" and "120000.00 USD" for the org currency; other text is untouched.
+ */
+export function formatMoney(text: string, currency: string): string {
+  const fmt = (raw: string) => {
+    const n = Number(joinDigitGroups(raw).replace(/,/g, ''));
+    if (!Number.isFinite(n)) return raw;
+    const cents = Math.round(n * 100) % 100 !== 0;
+    return `${currency} ${n.toLocaleString('en-US', { minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: 2 })}`;
+  };
+  const amount = String.raw`\d[\d,${GROUP_SEPARATORS}]*\d(?:\.\d{1,2})?|\d(?:\.\d{1,2})?`;
+  let out = text;
+  if (currency === 'USD') out = out.replace(new RegExp(String.raw`(?<![A-Za-z])\$\s?(${amount})`, 'g'), (_m, a: string) => fmt(a));
+  out = out.replace(new RegExp(String.raw`\b${currency}\s?(${amount})`, 'g'), (_m, a: string) => fmt(a));
+  out = out.replace(new RegExp(String.raw`(?<![\w.,])(${amount})\s?${currency}\b`, 'g'), (_m, a: string) => fmt(a));
+  return out;
+}
+
 /** Every number found in a value (string, number, array, object), normalised: no thousands separators, no trailing zeros. */
 export function numbersIn(value: unknown, out = new Set<string>()): Set<string> {
   if (typeof value === 'number') out.add(normalize(String(value)));
@@ -128,10 +156,13 @@ export function numbersIn(value: unknown, out = new Set<string>()): Set<string> 
 export function ungroundedNumbers(answer: string, sources: unknown[]): string[] {
   const known = new Set<string>();
   for (const s of sources) numbersIn(s, known);
-  const text = answer
+  const text = joinDigitGroups(answer)
     .replace(/\[[A-Z]\d+\]/g, ' ') // record aliases
     .replace(/^\s*\d+[.)]\s+/gm, ' ') // numbered list markers
-    .replace(/\b[A-Z]\d+\b/g, ' ');
+    .replace(/\b[A-Z]\d+\b/g, ' ')
+    // A period label the model writes about the date range ("last 90 days", "past 4 weeks", "90-day") is not a figure.
+    .replace(/\b(?:last|past|previous|next)\s+\d{1,3}\s+(?:days?|weeks?|months?|quarters?|years?)\b/gi, ' ')
+    .replace(/\b\d{1,3}[-\s]?(?:day|week|month)\b(?!s?\s+(?:ago|left|overdue|late|old))/gi, ' ');
   const bad = new Set<string>();
   for (const m of text.matchAll(/\d[\d,]*(?:\.\d+)?/g)) {
     const n = normalize(m[0].replace(/[.,]$/, ''));

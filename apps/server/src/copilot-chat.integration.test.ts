@@ -10,8 +10,9 @@ import { agentRun, copilotConversation } from './db/schema-copilot.ts';
 import { purgeExpiredConversations } from './modules/copilot/conversations.ts';
 import { CANARIES, INJECTIONS, seedCopilotDemo, seedId } from './modules/copilot/demo-seed.ts';
 import { hasInvisible } from './modules/copilot/text.ts';
+import { reportOverview, reportQuery } from './modules/reporting.ts';
 import { runScheduledScans } from './modules/workflow.ts';
-import { schema } from './platform/core.ts';
+import { buildUserActor, schema } from './platform/core.ts';
 import { type AiConverseRequest, AiProviderError } from './platform/ports.ts';
 
 const texts = (events: SseEvent[], name: string) => events.filter((e) => e.event === name);
@@ -162,7 +163,9 @@ describe.skipIf(!hasTestDb())('Copilot chat, read-only (PostgreSQL integration)'
     kit.ai.enqueueConverse({ toolCalls: [{ name: 'kpis', input: {} }] }, { text: 'You won 987654 deals.' }, { text: 'You won 987655 deals.' });
     const r = await ask('spidey', 'How many deals did I win?');
     expect(r.done.flags).toContain('unverified_figures');
-    expect(r.done.answer).toContain('could not check these figures');
+    // The warning is shown ONCE, as the flag line with the figures (decision 64), not repeated inside the answer.
+    expect(r.done.unverified).toEqual(['987655']);
+    expect(r.done.answer).toBe('You won 987655 deals.');
     expect(texts(r.events, 'status').map((e) => e.data.text)).toContain('Checking the figures…');
     const [run] = await kit.ctx.db.select().from(agentRun).where(eq(agentRun.id, r.done.runId));
     expect(run?.groundingFailures).toBe(2);
@@ -302,6 +305,47 @@ describe.skipIf(!hasTestDb())('Copilot chat, read-only (PostgreSQL integration)'
     expect(texts(down.events, 'error')[0]?.data).toMatchObject({ code: 'AI_PROVIDER_UNAVAILABLE' });
     expect(down.done.status).toBe('failed');
     expect((await kit.call('spidey', 'GET', '/deals?limit=1')).status).toBe(200);
+  });
+
+  it('per-rep question: ONE team_performance call; every figure matches the Reports page; money as "USD 120,000"', async () => {
+    const r = await ask('cap', 'How is each salesperson doing?');
+    expect(r.done.status).toBe('completed');
+    const calls = texts(r.events, 'tool')
+      .filter((e) => e.data.status === 'started')
+      .map((e) => e.data.name);
+    expect(calls).toEqual(['team_performance']);
+    expect(kit.ai.converseCalls[0]?.tools.map((t) => t.name)).toContain('team_performance');
+    // Independently: the Reports function as the same manager.
+    const [capProfile] = await kit.ctx.db.select().from(schema.appUserProfile).where(eq(schema.appUserProfile.fullName, 'Captain America'));
+    const cap = (await buildUserActor(kit.ctx.db, capProfile!.userId))!;
+    const report = await reportOverview(kit.ctx, cap, reportQuery.parse({}));
+    expect(report.pipelineByOwner.length).toBeGreaterThan(0);
+    const lastRequest = kit.ai.converseCalls.at(-1) as AiConverseRequest;
+    const toolResult = lastRequest.messages.flatMap((m) => m.content).find((b) => b.type === 'tool_result') as { content: string };
+    const result = JSON.parse(toolResult.content);
+    for (const o of report.pipelineByOwner) {
+      const row = result.rows.find((x: { name: string }) => x.name === o.owner);
+      expect(row, o.owner).toMatchObject({ openDeals: o.count, pipelineValue: o.value, weightedForecast: o.weighted });
+    }
+    expect(r.done.answer).not.toMatch(/\$\d/);
+    expect(r.done.flags).not.toContain('unverified_figures');
+  });
+
+  it('a tool without parameters called with an empty key works; the same read twice is answered from the first result', async () => {
+    kit.ai.enqueueConverse(
+      { toolCalls: [{ name: 'list_users', input: { '': '' } }] },
+      { toolCalls: [{ name: 'list_deals', input: { status: 'open', limit: 2 } }] },
+      { toolCalls: [{ name: 'list_deals', input: { status: 'open', limit: 2 } }] },
+      { text: 'Done looking.' },
+    );
+    const r = await ask('spidey', 'show me things');
+    const lastRequest = kit.ai.converseCalls.at(-1) as AiConverseRequest;
+    const results = lastRequest.messages.flatMap((m) => m.content).filter((b) => b.type === 'tool_result') as { content: string; isError?: boolean }[];
+    expect(results).toHaveLength(3);
+    expect(results.every((b) => !b.isError)).toBe(true); // {"": ""} is accepted as {}
+    expect(results[2]?.content).toBe(results[1]?.content); // the repeat gets the first result
+    const [run] = await kit.ctx.db.select().from(agentRun).where(eq(agentRun.id, r.done.runId));
+    expect(run?.toolCalls).toBe(3); // every call the model made still counts toward the cap
   });
 
   it('review fix: a short "AI busy" (429) is retried with a status line, then the answer comes', async () => {

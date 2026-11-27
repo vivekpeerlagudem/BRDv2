@@ -33,7 +33,7 @@ import { factsFromToolResults } from './facts.ts';
 import { type ActionEvent, CAPS, executeTool, type ToolCall } from './policy.ts';
 import { PROMPT_VERSION, sessionBlock, systemPrompt } from './prompt.ts';
 import { loadCopilotSettings, modelFor } from './settings.ts';
-import { cleanAnswer, newNonce, stripMarkdown, ungroundedNumbers } from './text.ts';
+import { cleanAnswer, formatMoney, newNonce, stripMarkdown, ungroundedNumbers } from './text.ts';
 import { pickPlaybook, selectTools } from './tool-select.ts';
 import { AliasBook, getTool, notVisible, type RefType, type ToolDef, type ToolEnv, type TurnState, toolSpec, toolsForRole } from './tools.ts';
 
@@ -76,6 +76,8 @@ export interface RunSummary {
   tainted: boolean;
   simulated: boolean;
   model: string;
+  /** Figures in the answer that no tool result of the turn contains (shown in the warning line). */
+  unverified: string[];
 }
 export interface RunResult extends RunSummary {
   /** Everything said in this run, for the conversation store (never for logs). */
@@ -108,6 +110,7 @@ const STATUS_TEXT: Record<string, string> = {
   weekly_report_status: 'Checking weekly reports…',
   assignment_stats: 'Checking lead response times…',
   list_users: 'Looking up colleagues…',
+  team_performance: 'Comparing the team…',
   get_playbook: 'Planning the steps…',
 };
 const FEATURE: Record<AgentRunKind, CopilotFeature> = {
@@ -180,6 +183,8 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
   const toolResults: string[] = [];
   /** Successful tool results with their tool name, for the facts fallback. */
   const toolOutputs: { name: string; content: string }[] = [];
+  const unverified: string[] = [];
+  const readCache = new Map<string, Awaited<ReturnType<typeof executeTool>>>();
   const newMessages: AiMessage[] = [];
   let openAliasName: string | null = null;
   const usedAliases: string[] = [];
@@ -240,7 +245,7 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
       },
       'copilot run finished',
     );
-    const summary: RunSummary = { runId, status, answer, flags, sources, actions, tainted: turn.tainted, simulated: ctx.ai.simulated, model };
+    const summary: RunSummary = { runId, status, answer, flags, sources, actions, tainted: turn.tainted, simulated: ctx.ai.simulated, model, unverified };
     emit({ event: 'done', data: summary });
     return {
       ...summary,
@@ -413,7 +418,7 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
       ctx.logger.warn({ runId, requestId: input.requestId, kind: failure?.kind, step: steps }, 'copilot model step failed');
       const busy = failure?.kind === 'rate_limited';
       // Tools already returned data: show those facts plainly instead of failing the whole question.
-      const facts = factsFromToolResults(toolOutputs);
+      const facts = factsFromToolResults(toolOutputs, settings.currency);
       if (facts) {
         errorCode = busy ? 'AI_BUSY' : 'AI_PROVIDER_UNAVAILABLE';
         flags.push('ai_summary_unavailable');
@@ -459,7 +464,15 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
         emit({ event: 'tool', data: { name: c.name, status: 'started' } });
       }
       const run = async (c: ToolCall) => {
-        const done = await executeTool(env, c);
+        // The same read with the same input twice in one question: answer from the first result, without running it
+        // again (the model sometimes repeats a call; the data cannot have changed within the turn).
+        // A repeat still counts toward the per-question tool-call cap (the cap limits what the model asks for).
+        const key = getTool(c.name)?.tier === 'read' ? `${c.name}:${JSON.stringify(c.input)}` : null;
+        let cached = key ? readCache.get(key) : undefined;
+        if (cached && turn.toolCalls >= CAPS.maxToolCalls) cached = undefined; // let the policy engine answer "limit"
+        if (cached) turn.toolCalls++;
+        const done = cached ?? (await executeTool(env, c));
+        if (key && !cached && done.outcome === 'ok') readCache.set(key, done);
         logLookup(lookups, c.name, done.outcome, done.content);
         if (done.outcome === 'ok') usedAliases.push(...aliasesInArgs(c.input, turn.aliases));
         emit({ event: 'tool', data: { name: c.name, status: 'done', ok: !done.isError } });
@@ -497,7 +510,7 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
     // ── a final answer: plain text, then the grounding check ──
     const linkFree = cleanAnswer(text);
     // Plain text only: markdown marks (bold, headings, code, tables) are stripped before the answer is shown.
-    const plain = stripMarkdown(linkFree.text);
+    const plain = formatMoney(stripMarkdown(linkFree.text), settings.currency);
     const cleaned = { text: plain, removed: linkFree.removed + (plain !== linkFree.text ? 1 : 0) };
     if (linkFree.removed > 0) flags.push('links_or_images_removed');
     const ungrounded = ungroundedNumbers(cleaned.text, [...toolResults, input.question, session]);
@@ -540,9 +553,10 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
     }
     answer = cleaned.text || "I don't have an answer for that.";
     if (ungrounded.length) {
+      // Shown ONCE, as the yellow warning line under the answer (with the figures), not inside the answer text.
       groundingFailures++;
       flags.push('unverified_figures');
-      answer += `\n\nNote: I could not check these figures against CRM data: ${ungrounded.slice(0, 8).join(', ')}. Please verify them.`;
+      unverified.push(...ungrounded.slice(0, 8));
     }
     if (cleaned.removed > 0 || ungrounded.length) {
       // What was streamed differs from the checked answer: the client replaces it.

@@ -267,6 +267,8 @@ export const planStep: MockPlanner = (req, mode) => {
     if (/sales brief/.test(q) && has('sales_brief_latest')) return call('sales_brief_latest');
     if (/sales brief/.test(q)) return { text: CANT_SEE };
     if (/weekly report/.test(q) && has('weekly_report_status')) return call('weekly_report_status');
+    if (/each (sales ?person|salesperson|rep)|salespeople|per (rep|person)|how is (my|the) team/.test(q) && has('team_performance'))
+      return call('team_performance');
     if (/who needs help|by rep|by owner|team/.test(q) && has('pipeline_report'))
       return call('pipeline_report', { parts: ['by_owner', 'rep_performance', 'attention'] });
     if (/pipeline|forecast|weighted/.test(q) && has('pipeline_report')) return call('pipeline_report', { parts: ['totals', 'by_stage', 'won_lost'] });

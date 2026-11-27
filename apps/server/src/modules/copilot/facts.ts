@@ -3,7 +3,7 @@
  * by code (no AI wording). Only CRM facts are shown — never outside text (web forms, notes), which stays information
  * for the model only. Record aliases stay in the text so the panel shows names and source chips as usual.
  */
-import { cleanAnswer } from './text.ts';
+import { cleanAnswer, formatMoney } from './text.ts';
 
 export const FACTS_HEADER = 'AI summary unavailable — here are the facts from the CRM.';
 
@@ -70,7 +70,7 @@ function salesBrief(b: Json): string[] {
 }
 
 /** Plain facts from the turn's tool results (latest result per tool first), or null when there is nothing to show. */
-export function factsFromToolResults(results: { name: string; content: string }[]): string | null {
+export function factsFromToolResults(results: { name: string; content: string }[], currency = 'USD'): string | null {
   const seen = new Set<string>();
   const blocks: string[] = [];
   for (const r of [...results].reverse()) {
@@ -87,5 +87,6 @@ export function factsFromToolResults(results: { name: string; content: string }[
     if (lines.length) blocks.push(lines.join('\n'));
   }
   if (!blocks.length) return null;
-  return cleanAnswer(`${FACTS_HEADER}\n\n${blocks.reverse().join('\n\n')}`).text;
+  // Money in the organisation's format ("USD 120,000"), like the Sales Brief.
+  return formatMoney(cleanAnswer(`${FACTS_HEADER}\n\n${blocks.reverse().join('\n\n')}`).text, currency);
 }

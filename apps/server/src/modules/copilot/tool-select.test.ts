@@ -49,6 +49,12 @@ describe('playbook choice', () => {
     expect(pickPlaybook('Score this lead', 'lead')?.text).toMatch(/CALL set_lead_score/);
     expect(pickPlaybook('Create follow-ups for my stalled deals', null)?.text).toMatch(/CALL THE TOOL/);
   });
+  it('"How is each salesperson doing?" is one team_performance call', () => {
+    expect(names('How is each salesperson doing?', null, 'admin')).toContain('team_performance');
+    expect(names('How is my team doing?', null, 'sales_manager')).toContain('team_performance');
+    expect(pickPlaybook('How is each salesperson doing?', null)?.name).toBe('team-performance');
+    expect(pickPlaybook('How is each salesperson doing?', null)?.text).toMatch(/ONE team_performance call/);
+  });
   it('stalled-deal questions get the fewest-tools steps; asking to create follow-ups stays an action', () => {
     expect(pickPlaybook('Which deals in my team are stalled and what should we do?', null)?.name).toBe('stalled-deals');
     expect(pickPlaybook('Show my stalled deals', null)?.text).toMatch(/ONE list_deals call with flag stalled/);

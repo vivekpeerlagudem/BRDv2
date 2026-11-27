@@ -16,6 +16,7 @@ export const PLAYBOOK_NAMES = [
   'team-review',
   'take-action',
   'stalled-deals',
+  'team-performance',
 ] as const;
 export type PlaybookName = (typeof PLAYBOOK_NAMES)[number];
 
@@ -100,6 +101,13 @@ export const PLAYBOOKS: Record<PlaybookName, { version: number; text: string }> 
       'Offer to create follow-up tasks; create them only if the user asks.',
     ].join('\n'),
   },
+  'team-performance': {
+    version: 1,
+    text: [
+      'ONE team_performance call answers it: per person open deals, pipeline value, weighted forecast, deals won and lost, revenue won, win rate and activities. Do not call pipeline_report or list_users for this.',
+      'Answer one short line per person, with their name and every figure copied exactly; then one sentence on who may need help (fewest activities, stalled pipeline). Say the period.',
+    ].join(String.fromCharCode(10)),
+  },
   'take-action': {
     version: 1,
     text: [
@@ -116,7 +124,7 @@ export const PLAYBOOKS: Record<PlaybookName, { version: number; text: string }> 
     version: 1,
     text: [
       '1. assignment_stats for the pick-up times; my_lead_inbox for escalations waiting on you.',
-      '2. pipeline_report with parts by_owner, rep_performance and attention.',
+      '2. team_performance for per-person figures; pipeline_report with part attention for deals needing attention.',
       '3. list_deals with flag stalled.',
       'Answer by person: who has stalled deals or slow pick-up, and who may need help. Compare, do not blame. Reassigning is a suggestion the manager approves.',
     ].join('\n'),

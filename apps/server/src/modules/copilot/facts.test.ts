@@ -27,8 +27,8 @@ describe('facts fallback (AI failed after tools returned data)', () => {
     expect(text.startsWith(FACTS_HEADER)).toBe(true);
     expect(text).toContain('Sales Brief for 2026-11-16 to 2026-11-22');
     expect(text).toContain('- Deals won: 2 (last week 0)');
-    expect(text).toContain('- Revenue won: 37000.00 USD (last week 0.00 USD)');
-    expect(text).toContain('- Open pipeline: 236000.00 USD');
+    expect(text).toContain('- Revenue won: USD 37,000 (last week USD 0)');
+    expect(text).toContain('- Open pipeline: USD 236,000');
     expect(text).toContain('- 2 deals are stalled in Discovery');
     expect(text).not.toContain('Deals won is 2'); // only the top 3 findings
   });

@@ -789,6 +789,64 @@ const assignmentStats = tool({
   },
 });
 
+const teamPerformance = tool({
+  name: 'team_performance',
+  description:
+    'How each salesperson in the user\'s scope is doing, in ONE call: per person the open deals, open pipeline value and weighted forecast (now), and for the period (default last 90 days) deals won and lost, revenue won, win rate and activities logged (calls, meetings, notes, tasks completed). Use it for "how is each salesperson / my team doing".',
+  tier: 'read',
+  roles: ALL,
+  input: z.object({
+    from: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional()
+      .describe('Start date YYYY-MM-DD'),
+    to: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional()
+      .describe('End date YYYY-MM-DD'),
+  }),
+  async run(env, input) {
+    const { ctx, actor, turn } = env;
+    const q = reporting.reportQuery.parse({ ...(input.from ? { from: input.from } : {}), ...(input.to ? { to: input.to } : {}) });
+    const r = await reporting.reportOverview(ctx, actor, q);
+    const people = new Map<string, string>();
+    for (const o of r.pipelineByOwner) people.set(o.ownerId, o.owner);
+    for (const p of r.reps) people.set(p.userId, p.name);
+    for (const a of r.activity) people.set(a.userId, a.name);
+    const rows = [...people].map(([userId, name]) => {
+      const pipe = r.pipelineByOwner.find((o) => o.ownerId === userId);
+      const rep = r.reps.find((p) => p.userId === userId);
+      const act = r.activity.find((a) => a.userId === userId);
+      return {
+        ref: turn.aliases.alias('user', userId, name),
+        name,
+        openDeals: pipe?.count ?? 0,
+        pipelineValue: pipe?.value ?? '0.00',
+        weightedForecast: pipe?.weighted ?? '0.00',
+        dealsWon: rep?.won ?? 0,
+        dealsLost: rep?.lost ?? 0,
+        revenueWon: rep?.wonRevenue ?? '0.00',
+        winRatePercent: rep?.winRate ?? null,
+        activitiesLogged: (act?.calls ?? 0) + (act?.meetings ?? 0) + (act?.notes ?? 0) + (act?.tasksCompleted ?? 0),
+      };
+    });
+    rows.sort((a, b) => a.name.localeCompare(b.name));
+    return {
+      data: {
+        scope: r.scope,
+        from: r.filters.from,
+        to: r.filters.to,
+        currency: r.currency,
+        note: 'Open deals, pipeline value and weighted forecast are now; won, lost, revenue, win rate and activities are for the period.',
+        people: rows.length,
+        rows,
+      },
+    };
+  },
+});
+
 const listUsers = tool({
   name: 'list_users',
   description:
@@ -828,6 +886,7 @@ export const READ_TOOLS: ToolDef[] = [
   salesBriefLatest,
   weeklyReportStatus,
   assignmentStats,
+  teamPerformance,
   listUsers,
   getPlaybook,
 ];

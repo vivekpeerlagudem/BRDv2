@@ -35,7 +35,7 @@ const GROUP_TOOLS: Record<Group, string[]> = {
   reports: ['pipeline_report', 'kpis'],
   proposals: ['list_proposals', 'draft_follow_up'],
   brief: ['sales_brief_latest', 'weekly_report_status'],
-  team: ['assignment_stats', 'list_users', 'pipeline_report', 'my_lead_inbox'],
+  team: ['team_performance', 'assignment_stats', 'list_users', 'pipeline_report', 'my_lead_inbox'],
 };
 const KEYWORDS: [Group, RegExp][] = [
   ['deals', /\bdeals?\b|stalled|stuck|close date|closing|opportunit|negotiation|discovery|won\b|lost\b|\bstage/i],
@@ -79,6 +79,10 @@ export function selectTools(input: { question: string; openType: RefType | null;
 }
 
 const PLAYBOOK_RULES: [PlaybookName, RegExp][] = [
+  [
+    'team-performance',
+    /each (sales ?person|salesperson|rep|seller)|salespeople|sales ?people|per (rep|person|salesperson)|by (rep|salesperson|person)|how (is|are) (each|every|my team|the team|everyone)|team (performance|doing)/i,
+  ],
   ['stalled-deals', /\b(stalled|stuck)\b/i],
   ['my-day', /my day|what needs me|what should i (do|work on)|today'?s (plan|priorities)|start my day/i],
   ['team-review', /\bteam\b.*(review|doing|help|stalled|slow)|who (needs|may need) help|by (rep|person)|each (rep|person)/i],

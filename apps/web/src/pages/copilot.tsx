@@ -29,6 +29,8 @@ interface Turn {
   sources: Source[];
   actions: CopilotAction[];
   flags: string[];
+  /** Figures the server could not match to CRM data (shown in the warning line, not in the answer). */
+  unverified?: string[];
   error: string | null;
   done: boolean;
 }
@@ -103,7 +105,15 @@ export function CopilotPanel({ open, onClose }: { open: boolean; onClose: () => 
     else if (e.event === 'action') update(id, (t) => ({ ...t, actions: [...t.actions, e.data] }));
     else if (e.event === 'error') update(id, (t) => ({ ...t, error: e.data.message, status: null }));
     else if (e.event === 'done')
-      update(id, (t) => ({ ...t, answer: e.data.answer, sources: e.data.sources ?? [], flags: e.data.flags ?? [], status: null, done: true }));
+      update(id, (t) => ({
+        ...t,
+        answer: e.data.answer,
+        sources: e.data.sources ?? [],
+        flags: e.data.flags ?? [],
+        unverified: e.data.unverified ?? [],
+        status: null,
+        done: true,
+      }));
   };
 
   async function send(e?: FormEvent) {
@@ -203,7 +213,9 @@ export function CopilotPanel({ open, onClose }: { open: boolean; onClose: () => 
               .map((f) => (
                 <p key={f} className="flex items-start gap-1.5 text-xs text-warn">
                   <CircleAlert className="mt-0.5 size-3 shrink-0" aria-hidden />
-                  {FLAG_TEXT[f]}
+                  {f === 'unverified_figures' && t.unverified?.length
+                    ? `${(FLAG_TEXT[f] as string).replace(/\.$/, '')}: ${t.unverified.join(', ')}.`
+                    : FLAG_TEXT[f]}
                 </p>
               ))}
             {t.actions.map((a) => (
