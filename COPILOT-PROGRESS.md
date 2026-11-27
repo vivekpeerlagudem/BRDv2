@@ -286,7 +286,11 @@ Resume rule: read this file, continue from the next unfinished milestone, update
     "90-day") are not checked figures; the unverified-figures warning is shown ONCE, as the yellow line with the
     figures (summary field `unverified`), not appended to the answer (the existing grounding test now asserts this);
     money is written "USD 120,000" in answers and in the facts fallback (prompt rule 5, copilot/v3, plus formatMoney
-    on the server); numbers are matched in either form. pnpm verify 476/476.
+    on the server); numbers are matched in either form. pnpm verify 476/476 (b833f43).
+    Re-test as Tony on Groq gpt-oss-20b (nothing else using the AI): tools team_performance only, 2 steps, 7,542 in /
+    303 out tokens, first words 13.2 s (step 2 waited about 12 s for the free per-minute token budget), total 13.5 s,
+    no warning. All 32 figures (4 people x 8) match SQL. Left: the model wrote "win rate null" for Tony Stark (no
+    closed deals) and called Black Widow's pipeline "stalled" (her deal is past its close date, not stalled).
 63. **RULE: while someone is using the app on a free-tier provider, never run an eval, live checks or proof
     scripts against the same model.** Run them on a different model (its own daily budget), on the simulator, or
     after the review. Reseeds during that time: `AI_PROVIDER=fake pnpm db:seed:avengers` (decision 59).
