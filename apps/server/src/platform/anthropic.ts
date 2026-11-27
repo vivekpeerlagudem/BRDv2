@@ -160,6 +160,7 @@ export class AnthropicAiProvider implements AiProvider {
       max_tokens: req.maxTokens,
       system: [{ type: 'text', text: req.system, cache_control: { type: 'ephemeral' } }],
       ...(tools.length ? { tools } : {}),
+      ...(tools.length && req.toolChoice === 'required' ? { tool_choice: { type: 'any' } } : {}),
       messages: toAnthropicMessages(req.messages),
       output_config: { effort: req.effort },
       metadata: { user_id: req.userRef },

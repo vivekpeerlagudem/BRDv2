@@ -140,6 +140,8 @@ export interface AiConverseRequest {
   /** Static rules; identical for every call of a role, so it is the cacheable prefix together with the tools. */
   system: string;
   tools: AiToolSpec[];
+  /** "required": the model must call one of the tools in this step (e.g. a figure question's first step). */
+  toolChoice?: 'auto' | 'required';
   messages: AiMessage[];
   userRef: string;
   /** Called with each piece of answer text as it arrives (streaming). Optional. */

@@ -358,6 +358,26 @@ describe('OpenAI-compatible driver', () => {
     });
   });
 
+  it('sends tool_choice "required" only when asked and tools are offered', async () => {
+    const bodies: any[] = [];
+    const provider = new OpenAiCompatibleProvider({
+      baseUrl: 'https://llm.example/v1',
+      apiKey: KEY,
+      fetch: async (_url, init) => {
+        bodies.push(JSON.parse(init.body));
+        return json({
+          choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [{ id: 'c', function: { name: 'list_deals', arguments: '{"status":"open"}' } }] } }],
+        });
+      },
+    });
+    await provider.converse(request({ toolChoice: 'required' }));
+    await provider.converse(request());
+    await provider.converse(request({ toolChoice: 'required', tools: [] })).catch(() => null);
+    expect(bodies[0].tool_choice).toBe('required');
+    expect(bodies[1].tool_choice).toBeUndefined();
+    expect(bodies[2].tool_choice).toBeUndefined();
+  });
+
   it('marks unparseable tool arguments instead of guessing', async () => {
     const provider = new OpenAiCompatibleProvider({
       baseUrl: 'https://llm.example/v1',

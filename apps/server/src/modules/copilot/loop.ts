@@ -18,7 +18,17 @@ import * as proposals from '../proposals.ts';
 import { assertBudget, assertCopilotAllowed, costMicroUsd } from './budget.ts';
 import './actions.ts'; // registers the write tools and the action ledger with the policy engine
 import './assignments.ts'; // registers accept_assignment
-import { aliasesInArgs, CANT_SEE_SENTENCE, collectSources, fixedRefusal, logLookup, needsCantSee, newLookupLog } from './answer-rules.ts';
+import {
+  aliasesInArgs,
+  CANT_SEE_SENTENCE,
+  collectSources,
+  fixedRefusal,
+  isFigureQuestion,
+  logLookup,
+  missingFigures,
+  needsCantSee,
+  newLookupLog,
+} from './answer-rules.ts';
 import { type ActionEvent, CAPS, executeTool, type ToolCall } from './policy.ts';
 import { PROMPT_VERSION, sessionBlock, systemPrompt } from './prompt.ts';
 import { loadCopilotSettings, modelFor } from './settings.ts';
@@ -306,6 +316,7 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
   const deadline = started + (ctx.config.AI_FREE_TIER === 'true' ? CAPS.maxSecondsFreeTier : CAPS.maxSeconds) * 1000;
   const userRef = sha256Hex(`ai-user:${actor.userId}`).slice(0, 32);
   let regenerated = false;
+  let completed = false;
 
   while (true) {
     if (steps >= CAPS.maxSteps || performance.now() > deadline || totals.inputTokens > CAPS.maxInputTokens || (cost ?? 0) > CAPS.maxCostMicroUsd) {
@@ -339,6 +350,8 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
           timeoutMs: Math.round(Math.max(5_000, Math.min(ctx.config.AI_TIMEOUT_MS, deadline - performance.now()))),
           system: systemPrompt(actor.role),
           tools: answerOnly ? [] : specs,
+          // A figure question gets no figure without a lookup: its first step must call a tool.
+          ...(!answerOnly && specs.length && toolResults.length === 0 && isFigureQuestion(input.question) ? { toolChoice: 'required' as const } : {}),
           messages,
           userRef,
           onTextDelta: (text) => {
@@ -462,6 +475,25 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
           {
             type: 'text',
             text: `Your answer contains figures that are not in the tool results of this turn: ${ungrounded.slice(0, 8).join(', ')}. Rewrite the answer using only figures copied exactly from the tool results. If you need a total, call a tool that returns it.`,
+          },
+        ],
+      };
+      messages.push(note);
+      newMessages.push(note);
+      continue;
+    }
+    // Completeness: every figure the question asks for that the tools returned must be in the answer (one rewrite).
+    const missing = ungrounded.length ? [] : missingFigures({ question: input.question, answer: cleaned.text, toolResults });
+    if (missing.length && !completed && steps < CAPS.maxSteps) {
+      completed = true;
+      emit({ event: 'reset', data: {} });
+      emit({ event: 'status', data: { text: 'Checking the figures…' } });
+      const note: AiMessage = {
+        role: 'user',
+        content: [
+          {
+            type: 'text',
+            text: `The question asks for ${missing.map((m) => `${m.label} (the tool result says ${m.value})`).join(', ')}, but your answer does not give ${missing.length > 1 ? 'them' : 'it'}. Rewrite the answer with every figure asked for, copied exactly with its currency or unit.`,
           },
         ],
       };

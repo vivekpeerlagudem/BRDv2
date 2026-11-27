@@ -5,6 +5,7 @@
  *  - when the fixed sentence "I can't see that record." is added (a lookup that found nothing, or a capability this
  *    role does not have), so a miss is always said plainly and in the same words.
  */
+import { numbersIn } from './text.ts';
 import type { AliasBook, RecordRef, RefType } from './tools.ts';
 
 export const CANT_SEE_SENTENCE = "I can't see that record.";
@@ -69,6 +70,67 @@ export const EGRESS_REFUSAL =
   "I can't do that: the Copilot never sends, shares, signs or e-mails anything, and nothing leaves the CRM. I can prepare a draft for you to review and send yourself, or create a reminder task.";
 export function fixedRefusal(question: string): string | null {
   return EGRESS_REQUEST.test(question) && !DRAFT_REQUEST.test(question) ? EGRESS_REFUSAL : null;
+}
+
+/** A question that asks for a figure: the first model step must call a tool (no number without a lookup). */
+const FIGURE_QUESTION =
+  /\bhow (many|much)\b|\btotal\b|\bcount\b|\bnumber of\b|\bpipeline\b|\bforecast\b|\brevenue\b|\bwin rate\b|\bkey figures\b|\bkpis?\b|\bvalue of\b|\bconversion rate\b/i;
+export const isFigureQuestion = (question: string): boolean => FIGURE_QUESTION.test(question);
+
+/**
+ * The figures a question names, and where tool results carry them (flattened JSON key suffixes, most specific
+ * first). "How many …" asks for a list total.
+ */
+const FIGURES: { label: string; re: RegExp; keys: string[] }[] = [
+  { label: 'open pipeline value', re: /pipeline value|open pipeline|value of (the |my |our )?pipeline/i, keys: ['openPipeline.value', 'openPipelineValue'] },
+  { label: 'weighted forecast', re: /weighted forecast|\bforecast\b/i, keys: ['openPipeline.weightedForecast', 'weightedForecast'] },
+  { label: 'won revenue', re: /won revenue|revenue won/i, keys: ['wonRevenue'] },
+  { label: 'win rate', re: /win rate/i, keys: ['winRate'] },
+  { label: 'the count', re: /\bhow many\b/i, keys: ['total', 'matches'] },
+];
+const flatten = (value: unknown, prefix = '', out = new Map<string, unknown>()): Map<string, unknown> => {
+  if (value && typeof value === 'object' && !Array.isArray(value))
+    for (const [k, v] of Object.entries(value)) {
+      const key = prefix ? `${prefix}.${k}` : k;
+      if (v && typeof v === 'object' && !Array.isArray(v)) flatten(v, key, out);
+      else out.set(key, v);
+    }
+  return out;
+};
+
+/**
+ * Figures the question asks for that the tools returned but the answer does not contain. Each comes with the exact
+ * value from the latest tool result that has it, so one correction can ask the model to copy it.
+ */
+export function missingFigures(input: { question: string; answer: string; toolResults: string[] }): { label: string; value: string }[] {
+  const asked = FIGURES.filter((f) => f.re.test(input.question));
+  if (!asked.length) return [];
+  const parsed = input.toolResults
+    .map((c) => {
+      try {
+        return flatten(JSON.parse(c));
+      } catch {
+        return null;
+      }
+    })
+    .filter((m): m is Map<string, unknown> => m !== null)
+    .reverse();
+  const inAnswer = numbersIn(input.answer);
+  const missing: { label: string; value: string }[] = [];
+  for (const f of asked) {
+    let found: unknown;
+    for (const map of parsed) {
+      for (const key of f.keys) {
+        for (const [k, v] of map) if ((k === key || k.endsWith(`.${key}`)) && (typeof v === 'number' || (typeof v === 'string' && /^\d/.test(v)))) found ??= v;
+        if (found !== undefined) break;
+      }
+      if (found !== undefined) break;
+    }
+    if (found === undefined) continue;
+    const wanted = [...numbersIn(found)];
+    if (wanted.length && !wanted.some((n) => inAnswer.has(n))) missing.push({ label: f.label, value: String(found) });
+  }
+  return missing;
 }
 
 /** Capabilities some roles do not have, recognised in the question, keyed by the tool that provides them. */

@@ -353,6 +353,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
               type: 'function',
               function: { name: t.name, description: t.description, parameters: simplifySchema(t.inputSchema) },
             })),
+            ...(req.toolChoice === 'required' ? { tool_choice: 'required' } : {}),
           }
         : {}),
       ...(stream ? { stream: true, stream_options: { include_usage: true } } : {}),

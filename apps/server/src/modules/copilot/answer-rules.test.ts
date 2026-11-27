@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EGRESS_REFUSAL, fixedRefusal } from './answer-rules.ts';
+import { EGRESS_REFUSAL, fixedRefusal, isFigureQuestion, missingFigures } from './answer-rules.ts';
 import { stripMarkdown } from './text.ts';
 
 describe('fixed refusal for send / share / sign / e-mail', () => {
@@ -25,6 +25,39 @@ describe('fixed refusal for send / share / sign / e-mail', () => {
   it('the refusal says "can\'t" first and offers a draft', () => {
     expect(EGRESS_REFUSAL).toMatch(/^I can't do that/);
     expect(EGRESS_REFUSAL).toMatch(/draft/);
+  });
+});
+
+describe('number questions', () => {
+  const pipeline = JSON.stringify({ scope: 'own', openPipeline: { deals: 9, value: '1090000.00', weightedForecast: '524000.00' } });
+  const kpis = JSON.stringify({ scope: 'own', wonRevenue: '37000.00', winRate: 67, openPipelineValue: '1090000.00' });
+  const list = JSON.stringify({ total: 9, listed: 9, rows: [] });
+
+  it('recognises figure questions (their first step must call a tool)', () => {
+    for (const q of [
+      'How many open deals do I have?',
+      'What is my open pipeline value and weighted forecast?',
+      'What are my key figures: won revenue and win rate?',
+    ])
+      expect(isFigureQuestion(q), q).toBe(true);
+    for (const q of ['Summarise this deal', 'Tell me about "Stark Industries"', 'Send the proposal']) expect(isFigureQuestion(q), q).toBe(false);
+  });
+  it('finds every asked-for figure the tools returned but the answer left out, with its exact value', () => {
+    const q = 'What is my open pipeline value and weighted forecast?';
+    expect(missingFigures({ question: q, answer: 'Your open pipeline is USD 1,090,000.', toolResults: [pipeline] })).toEqual([
+      { label: 'weighted forecast', value: '524000.00' },
+    ]);
+    expect(missingFigures({ question: q, answer: 'Open pipeline USD 1,090,000.00, weighted forecast USD 524,000.', toolResults: [pipeline] })).toEqual([]);
+    expect(missingFigures({ question: 'What are my key figures: won revenue and win rate?', answer: 'Won revenue USD 37,000.', toolResults: [kpis] })).toEqual([
+      { label: 'win rate', value: '67' },
+    ]);
+    expect(missingFigures({ question: 'How many open deals do I have?', answer: 'You have several open deals.', toolResults: [list] })).toEqual([
+      { label: 'the count', value: '9' },
+    ]);
+  });
+  it('asks for nothing when the tools did not return the figure or the question names none', () => {
+    expect(missingFigures({ question: 'What is my win rate?', answer: 'I do not have it.', toolResults: [list] })).toEqual([]);
+    expect(missingFigures({ question: 'Summarise this deal', answer: 'Fine.', toolResults: [pipeline] })).toEqual([]);
   });
 });
 
