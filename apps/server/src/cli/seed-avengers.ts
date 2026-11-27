@@ -11,13 +11,19 @@
  *     report switch on;
  *   - 3 products and one published template "Kensium services proposal";
  *   - 3 clients, each with contacts, one opportunity, an estimates sheet (e2e/fixtures/estimates-*.csv), scope tasks
- *     ([S-001], [S-002] completed last week, [S-003] due soon, [S-004] overdue), a plain task and a meeting last week;
- *   - 2 leads for Spider-Man;
- *   - one weekly report per client, generated as the client's owner.
+ *     ([S-001], [S-002] completed last week, [S-004] overdue) and a meeting last week; one plain task for Spider-Man;
+ *   - 10 leads over two weeks (qualified, converted, disqualified; one with all six qualification fields; one handed
+ *     to Spider-Man and waiting to be accepted), 4 more opportunities (one won with an accepted proposal, one lost
+ *     with a reason, one stalled), one proposal sent and not viewed, one deal past its close date;
+ *   - one weekly report per client, generated as the client's owner, and the weekly sales brief.
+ *
+ * SMALL on purpose: at most 10 records of each kind and 4 active users, so every screen is easy to demo. The large
+ * Copilot evaluation dataset (about 150 leads, canary records, planted injection texts) is NOT loaded here: it is only
+ * for the test database (seedCopilotDemo, used by the Copilot tests and `pnpm copilot:eval`). Idempotent: business
+ * data is wiped first, so running it twice gives the same counts.
  *
  * SAFETY: refuses NODE_ENV=production and any database whose name does not end in `_dev`.
  */
-import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,8 +35,9 @@ import { salesBriefRun } from '../db/schema-sales-brief.ts';
 import { weeklyReportRun } from '../db/schema-weekly-reports.ts';
 import { addTeamMember, createTeam, renameTeam } from '../modules/admin.ts';
 import { updateSettings as updateAiSettings } from '../modules/ai.ts';
-import { seedCopilotDemo } from '../modules/copilot/demo-seed.ts';
 import {
+  addDealContact,
+  assignLead,
   closeDealLost,
   closeDealWon,
   completeTask,
@@ -44,6 +51,7 @@ import {
   logActivity,
   moveDealStage,
   qualifyLead,
+  updateLead,
 } from '../modules/crm.ts';
 import { hasOpenSignature, voidOpenSignature } from '../modules/esign.ts';
 import { deactivateUser, patchUser } from '../modules/identity.ts';
@@ -356,22 +364,23 @@ try {
     const logger = c.owner === 'Black Widow' ? tonyA : ownerA;
     const add = (title: string, dueAt: Date) =>
       createTask(ctx, ownerA, { title, relatedType: 'deal', relatedId: deal.id, assigneeId: logger.userId, dueAt: dueAt.toISOString() });
+    // Small demo set (at most 10 tasks in all, with the 2 handoff checklists the Copilot adds for the won deals):
+    // scope tasks completed last week and one overdue per client (S.H.I.E.L.D. has one completed task, not two).
     const t1 = await add(c.tasks.s1, inWeek(1, 17));
-    const t2 = await add(c.tasks.s2, inWeek(3, 17));
-    await add(c.tasks.s3, new Date(endInstant.getTime() + 4 * DAY)); // due in the coming week
+    const t2 = c.company === 'S.H.I.E.L.D.' ? null : await add(c.tasks.s2, inWeek(3, 17));
     await add(c.tasks.s4, inWeek(4, 17)); // due last week and still open: overdue
-    await add(c.tasks.plain, new Date(ctx.now().getTime() + 2 * DAY));
     await completeTask(ctx, logger, t1.id);
-    await completeTask(ctx, logger, t2.id);
-    // The CRM stamps "now" on completion; the weekly report covers last week, so move both completions into it.
+    if (t2) await completeTask(ctx, logger, t2.id);
+    // The CRM stamps "now" on completion; the weekly report covers last week, so move the completions into it.
     await ctx.db
       .update(task)
       .set({ completedAt: inWeek(1, 15) })
       .where(eq(task.id, t1.id));
-    await ctx.db
-      .update(task)
-      .set({ completedAt: inWeek(3, 11) })
-      .where(eq(task.id, t2.id));
+    if (t2)
+      await ctx.db
+        .update(task)
+        .set({ completedAt: inWeek(3, 11) })
+        .where(eq(task.id, t2.id));
     await logActivity(ctx, logger, {
       kind: 'meeting',
       occurredAt: inWeek(2, 15).toISOString(),
@@ -443,8 +452,10 @@ try {
       { name: 'Clint Barton', company: 'Barton Outdoor', title: 'Founder', source: 'event', at: P(4) },
     ];
     const converted: Record<string, string> = {};
+    const leadIds: Record<string, string> = {};
     for (const l of LEADS) {
-      const row = await createLead(ctx, spideyA, {
+      // Thor's enquiry comes in on Black Widow's desk; Tony hands it to Spider-Man below (a lead waiting to be accepted).
+      const row = await createLead(ctx, l.name === 'Thor Odinson' ? widowA : spideyA, {
         name: l.name,
         companyName: l.company,
         email: `${l.name.toLowerCase().replace(/[^a-z]+/g, '.')}@${l.company.toLowerCase().replace(/[^a-z]+/g, '')}.example`,
@@ -452,6 +463,7 @@ try {
         source: l.source,
       });
       briefDemo.leads++;
+      leadIds[l.name] = row.id;
       await raw.query('update lead set created_at = $1 where id = $2', [l.at, row.id]);
       if (l.qualify) {
         await qualifyLead(ctx, spideyA, row.id);
@@ -474,6 +486,22 @@ try {
           briefDemo.deals++;
         }
       }
+    }
+
+    // One lead with all six Kensium qualification fields filled (scores with every factor).
+    if (leadIds['Carol Danvers'])
+      await updateLead(ctx, spideyA, leadIds['Carol Danvers'], {
+        industry: 'manufacturing',
+        currentPlatform: 'quickbooks',
+        companySizeBand: '201-1000',
+        serviceInterest: ['erp_implementation', 'integration'],
+        budgetBand: '100k_250k',
+        timeline: '0_3_months',
+      });
+    // A new lead handed to Spider-Man: the job runner opens its assignment with the accept timer.
+    if (leadIds['Thor Odinson']) {
+      await assignLead(ctx, tonyA, leadIds['Thor Odinson'], spidey.userId);
+      for (let i = 0; i < 5; i++) if (!(await runDueJobs(ctx))) break;
     }
 
     // Opportunities opened directly by the reps.
@@ -504,6 +532,63 @@ try {
     };
     await advance(spideyA, pym, 'Discovery', W(3));
     if (converted['Stephen Strange']) await advance(spideyA, converted['Stephen Strange'], 'Discovery', W(4));
+
+    // Sends a proposal through the app's real send path (pre-send checks, frozen version, PDF, tracked link).
+    const sendDemoProposal = async (owner: UserActor, dealId: string, contactId: string, scope: string, implPrice: string) => {
+      const proposal = await createProposal(ctx, owner, dealId, { templateId: tpl.id, signatureRequired: false });
+      const draft = await getProposal(ctx, owner, proposal.id);
+      const doc = structuredClone(draft.currentVersion.content) as Parameters<typeof saveDraft>[3]['content'];
+      for (const sec of doc.sections) if (sec.id === 'scope') sec.body = scope;
+      await saveDraft(ctx, owner, proposal.id, {
+        content: doc,
+        pricing: {
+          lines: [
+            {
+              lineKey: 'impl',
+              name: 'Implementation package',
+              unit: 'package',
+              quantity: '1',
+              unitPrice: implPrice,
+              taxRatePercent: '0',
+              billingType: 'one_time',
+            },
+            { lineKey: 'sub', name: 'Platform subscription', unit: 'month', quantity: '4', unitPrice: '1500', taxRatePercent: '0', billingType: 'one_time' },
+          ],
+        },
+        termMonths: 12,
+        rowVersion: draft.currentVersion.rowVersion,
+      });
+      const ports = { createLinks: (u: Uow, args: Parameters<typeof createLinks>[2]) => createLinks(ctx, u, args), voidOpenSignature, hasOpenSignature };
+      try {
+        await sendProposal(ctx, owner, proposal.id, { recipientContactIds: [contactId] }, ports);
+      } catch (error) {
+        const needed = (error as { code?: string; meta?: { confirmations?: { code: string }[] } }).meta?.confirmations;
+        if ((error as { code?: string }).code !== 'CONFIRMATION_REQUIRED' || !needed) throw error;
+        await sendProposal(ctx, owner, proposal.id, { recipientContactIds: [contactId], confirm: needed.map((c) => c.code) }, ports);
+      }
+      briefDemo.proposals++;
+      return proposal.id;
+    };
+
+    // Oscorp: a proposal the buyer accepted before the deal was won.
+    const [oscorpDeal] = await ctx.db.select({ companyId: schema.deal.companyId }).from(schema.deal).where(eq(schema.deal.id, oscorp));
+    const norman = await createContact(ctx, capA, {
+      firstName: 'Norman',
+      lastName: 'Osborn',
+      jobTitle: 'CEO',
+      email: 'norman.osborn@oscorp.example',
+      companyId: oscorpDeal?.companyId as string,
+    });
+    await addDealContact(ctx, capA, oscorp, { contactId: norman.id, roles: [], isPrimary: true });
+    const oscorpProposal = await sendDemoProposal(
+      capA,
+      oscorp,
+      norman.id,
+      'Kensium will build the Oscorp lab portal in three phases: discovery, build and launch, with one month of hypercare.',
+      '16000',
+    );
+    await raw.query("update proposal set status = 'accepted' where id = $1", [oscorpProposal]);
+    await raw.query('update proposal_version set sent_at = $1 where proposal_id = $2 and sent_at is not null', [W(0, 11), oscorpProposal]);
 
     // Two deals won and one lost last week.
     const closeAt = (dealId: string, when: Date) => raw.query('update deal set closed_at = $1 where id = $2', [when, dealId]);
@@ -577,12 +662,12 @@ try {
       briefDemo.proposals++;
     }
 
-    // Two deals stalled in the same stage, and one past its expected close date. This comes last: logging an
-    // activity on a deal clears its "stalled" flag.
+    // Stalled deals (one of Spider-Man's, for "Create follow-ups for my stalled deals"; one of the manager's, for My
+    // Team), and one past its expected close date. This comes last: logging an activity on a deal clears "stalled".
     const shield = created.find((c) => c.client.company === 'S.H.I.E.L.D.');
     const wakanda = created.find((c) => c.client.company === 'Wakanda Design Group');
     const quiet = new Date(startInstant.getTime() - 16 * DAY);
-    const stalledIds = [hydra, ...(shield ? [shield.dealId] : [])];
+    const stalledIds = [pym, ...(shield ? [shield.dealId] : [])];
     for (const dealId of stalledIds) {
       await raw.query('update deal set last_activity_at = $1, stage_entered_at = $1 where id = $2', [quiet, dealId]);
       await raw.query("insert into deal_flag (deal_id, kind, raised_at) values ($1, 'stalled', $2) on conflict do nothing", [dealId, W(5, 8)]);
@@ -600,8 +685,10 @@ try {
   for (const { client, companyId, ownerA } of created) {
     const { id } = await requestWeeklyReport(ctx, ownerA, companyId);
     let run = (await ctx.db.select().from(weeklyReportRun).where(eq(weeklyReportRun.id, id)))[0];
-    for (let i = 0; i < 40 && run && (run.status === 'queued' || run.status === 'running'); i++) {
-      await runDueJobs(ctx);
+    // The running API's job worker may pick the job up instead, and an AI step can take a while on a free-tier
+    // provider: wait up to 2 minutes, not a number of polls.
+    for (const until = Date.now() + 120_000; run && (run.status === 'queued' || run.status === 'running') && Date.now() < until; ) {
+      if (!(await runDueJobs(ctx))) await new Promise((resolve) => setTimeout(resolve, 1000));
       run = (await ctx.db.select().from(weeklyReportRun).where(eq(weeklyReportRun.id, id)))[0];
     }
     if (!run || (run.status !== 'ready' && run.status !== 'needs_attention'))
@@ -623,16 +710,34 @@ try {
   // ── i2. The weekly sales brief for leadership (runs for the admin) ─────────────────────────────────────────────
   const briefRequest = await requestSalesBrief(ctx, tonyA);
   let brief = (await ctx.db.select().from(salesBriefRun).where(eq(salesBriefRun.id, briefRequest.id)))[0];
-  for (let i = 0; i < 40 && brief && (brief.status === 'queued' || brief.status === 'running'); i++) {
-    await runDueJobs(ctx);
+  for (const until = Date.now() + 120_000; brief && (brief.status === 'queued' || brief.status === 'running') && Date.now() < until; ) {
+    if (!(await runDueJobs(ctx))) await new Promise((resolve) => setTimeout(resolve, 1000));
     brief = (await ctx.db.select().from(salesBriefRun).where(eq(salesBriefRun.id, briefRequest.id)))[0];
   }
   if (!brief || (brief.status !== 'ready' && brief.status !== 'needs_attention'))
     throw new Error(`The sales brief did not finish (status ${brief?.status ?? 'missing'}${brief?.failureReason ? `, ${brief.failureReason}` : ''}).`);
 
-  // ── i3. Kensium Copilot demo data: bulk leads, companies and deals over six months, canaries, injection texts ────
-  // After the brief on purpose: the brief above keeps describing the small hand-made story.
-  const copilotSeed = await seedCopilotDemo(ctx, { password: process.env.SEED_PASSWORD ?? randomUUID() });
+  // ── i3. Counts per kind (the small demo set keeps every kind at 10 or fewer) ──────────────────────────────────────
+  const KINDS: [string, string][] = [
+    ['leads', 'select count(*)::int n from lead'],
+    ['companies', 'select count(*)::int n from company'],
+    ['contacts', 'select count(*)::int n from contact'],
+    ['deals', 'select count(*)::int n from deal'],
+    ['proposals', 'select count(*)::int n from proposal'],
+    ['tasks', 'select count(*)::int n from task'],
+    ['activities', 'select count(*)::int n from activity_log'],
+    ['notes', 'select count(*)::int n from note'],
+    ['assignments', 'select count(*)::int n from work_assignment'],
+    ['active users', "select count(*)::int n from app_user_profile where status = 'active'"],
+  ];
+  const counter = new pg.Client({ connectionString: migratorUrl });
+  await counter.connect();
+  const counts: string[] = [];
+  try {
+    for (const [kind, q] of KINDS) counts.push(`${(await counter.query(q)).rows[0].n} ${kind}`);
+  } finally {
+    await counter.end();
+  }
 
   // ── j. Summary ──────────────────────────────────────────────────────────────────────────────────────────────────
   const origin = config.APP_ORIGIN.replace(/\/$/, '');
@@ -644,7 +749,7 @@ try {
       'Users: Tony Stark (admin) · Captain America (sales manager, team Avengers) · Spider-Man, Black Widow (salespeople, team Avengers)' +
         (deactivated ? ` · ${deactivated} other user(s) deactivated` : ''),
       'Catalogue: Implementation package, Platform subscription, Support plan · Template: Kensium services proposal (published)',
-      `Sales activity (last two weeks): ${briefDemo.leads} leads (5 qualified, 3 converted, 1 disqualified), ${briefDemo.deals} more opportunities, 2 won, 1 lost, ${briefDemo.proposals} proposal sent and not viewed`,
+      `Sales activity (last two weeks): ${briefDemo.leads} leads (5 qualified, 3 converted, 1 disqualified, 1 with all six qualification fields, 1 waiting for Spider-Man to accept), ${briefDemo.deals} more opportunities, 2 won (Oscorp with an accepted proposal), 1 lost, ${briefDemo.proposals} proposals (Stark sent and not viewed)`,
       '',
       ...reports.flatMap((r) => [
         `${r.client.company} — owner ${r.client.owner}`,
@@ -662,7 +767,7 @@ try {
       ...brief.signals.map((x) => `  [${x.severity}/${x.kind}] ${x.title}`),
       `  Brief        ${origin}/sales-brief/${brief.id}`,
       '',
-      `Copilot demo data: ${copilotSeed.leads} leads · ${copilotSeed.companies} companies · ${copilotSeed.deals} deals (${copilotSeed.stageChanges} stage changes) · ${copilotSeed.contacts} contacts · ${copilotSeed.tasks} tasks · ${copilotSeed.notes} notes · ${copilotSeed.activities} calls and meetings · ${copilotSeed.formSubmissions} web-form enquiries · ${copilotSeed.canaries} canary records · ${copilotSeed.injections} planted injection texts · ${copilotSeed.users} active users (${copilotSeed.inserted} rows added by this run)`,
+      `Counts: ${counts.join(' · ')}`,
     ].join('\n'),
   );
 } finally {

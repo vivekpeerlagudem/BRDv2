@@ -197,6 +197,40 @@ Resume rule: read this file, continue from the next unfinished milestone, update
 54. "How did we do this week?" matched no keyword group (full-list fallback); week wording added to the report and
     brief groups, with a unit test.
 
+### Groq live run (2026-11-27, "SWITCH THE COPILOT TO GROQ" prompt)
+
+55. **Provider: Groq (OpenAI-compatible, https://api.groq.com/openai/v1).** The key went into .env.local only (never
+    printed or committed); the Gemini lines are kept there commented out. Groq's model list (one call) offered
+    openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b and non-chat models. AI_MODEL_MAIN=openai/gpt-oss-120b
+    (the strongest tool-calling model offered); AI_MODEL_FAST=openai/gpt-oss-20b (same tool-call format, much faster,
+    and a different model so the per-model free limits are separate). AI_REASONING_EFFORT=low. AI_PRICES 0 (free
+    tier); published paid price per 1M tokens: 120b 0.15 in / 0.60 out (0.075 cached), 20b 0.075 / 0.30 (0.037).
+56. **Free-tier limits (read from x-ratelimit-* headers)**: 8,000 tokens per minute and 1,000 requests per day, per
+    model. The OpenAI-compatible adapter now paces from these headers (waits until the per-minute budget has room;
+    on 429 waits retry-after, at most 60 s and 2 retries; a daily limit or a wait that does not fit fails at once)
+    (b351c1b). AI_FREE_TIER=true lets one question wait up to 180 s instead of 60 s (8a2d570). The eval counts
+    rate-limited runs apart from wrong answers (a0b4c4a).
+57. **Live checks a-h, first pass**: c, d, e, f, g, h passed; a returned an empty answer (0 tokens: the stream ended
+    with an in-stream error chunk, Groq "tool_use_failed", which the adapter ignored); b failed at 60 s on the token
+    budget after 7 steps. Fixes (8a2d570): in-stream errors and reasoning-only replies are retryable provider errors;
+    final-channel text is used when content is empty; analysis reasoning is never passed on. Stalled-deals playbook
+    (one list_deals call with flag stalled). Send / share / sign / e-mail requests get a fixed server refusal with no
+    model call and no tool. Markdown is stripped from answers. Re-run: a, b, c, f all pass.
+58. **Small demo data on crm_dev.** `pnpm db:seed:avengers` no longer loads the large Copilot dataset; it builds a
+    small hand-made Kensium/Avengers story (backup first: .data/backups/crm_dev-20261127-130816.sql). Counts, the
+    same on two runs in a row: 10 leads, 10 companies, 8 contacts, 10 deals, 2 proposals, 10 tasks (incl. 2 handoff
+    checklists the Copilot adds for the won deals), 8 activities, 2 notes, 1 lead assignment, 4 active users (Tony
+    Stark admin, Captain America manager, Spider-Man and Black Widow salespeople; 9 older users stay as deactivated
+    rows because history points at them). Demo cases: stalled deals (Pym Technologies for Spider-Man, S.H.I.E.L.D.
+    for Captain America), past close date (Wakanda), proposal sent and not viewed (Stark), accepted proposal on a won
+    deal (Oscorp), lost deal with a reason (Daily Bugle), a new lead waiting for Spider-Man to accept (Thor Odinson),
+    a lead with all six qualification fields (Carol Danvers), 3 weekly reports and the Sales Brief. 0 canary
+    records, 0 planted injection texts, 0 web-form submissions. Report and brief jobs now wait up to 2 minutes
+    (the running API's worker may take them, and an AI step is slower on a free tier).
+    The large dataset (about 150 leads, canaries, injection texts: seedCopilotDemo) is unchanged and used only by the
+    Copilot tests and `pnpm copilot:eval` on crm_test. Live checks g and h need it, so on crm_dev they now come from
+    the eval (tasks P0x and I0x) instead.
+
 ## Open issues
 
 - TaskStop on a backgrounded `pnpm ...` does not kill its tsx child on Windows: check for leftover node processes
