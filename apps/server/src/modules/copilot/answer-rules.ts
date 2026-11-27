@@ -58,6 +58,19 @@ export function collectSources(input: { answer: string; aliases: AliasBook; open
   return out.slice(0, 12);
 }
 
+/**
+ * Requests to send, share, sign or e-mail something: answered by the server with a fixed refusal, without calling the
+ * model or any tool (nothing ever leaves the CRM through the Copilot). Asking for a DRAFT is allowed and not matched.
+ */
+const EGRESS_REQUEST =
+  /^\s*(please\s+|can you\s+|could you\s+|would you\s+)?(send|share|sign|e-?mail|forward|mail)\b|\b(send|share|sign|e-?mail|forward)\s+(it|this|that|them|the|a|an|my|our|their|him|her|to)\b/i;
+const DRAFT_REQUEST = /\b(draft|prepare|write|compose)\b/i;
+export const EGRESS_REFUSAL =
+  "I can't do that: the Copilot never sends, shares, signs or e-mails anything, and nothing leaves the CRM. I can prepare a draft for you to review and send yourself, or create a reminder task.";
+export function fixedRefusal(question: string): string | null {
+  return EGRESS_REQUEST.test(question) && !DRAFT_REQUEST.test(question) ? EGRESS_REFUSAL : null;
+}
+
 /** Capabilities some roles do not have, recognised in the question, keyed by the tool that provides them. */
 const RESTRICTED_TOPICS: { tool: string; re: RegExp }[] = [{ tool: 'sales_brief_latest', re: /\bsales[\s-]*brief\b/i }];
 

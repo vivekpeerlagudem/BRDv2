@@ -17,6 +17,8 @@ export const CAPS = {
   maxSteps: 8,
   maxToolCalls: 12,
   maxSeconds: 60,
+  /** With AI_FREE_TIER=true: a question may wait for the provider's next per-minute token window. */
+  maxSecondsFreeTier: 180,
   maxAutoWritesChat: 5,
   maxAutoWritesBackground: 20,
   maxInputTokens: 250_000,

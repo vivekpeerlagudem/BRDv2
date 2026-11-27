@@ -85,6 +85,24 @@ export function cleanAnswer(text: string): { text: string; removed: number } {
   return { text: out, removed };
 }
 
+/**
+ * Answers are plain text: removes markdown emphasis, headings, inline code marks and table/rule lines, keeping the
+ * words. Bullets become "- ". (Links and images are removed earlier by cleanAnswer.)
+ */
+export function stripMarkdown(text: string): string {
+  return text
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+    .replace(/__([^_\n]+)__/g, '$1')
+    .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/gm, '$1$2')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/^\s*[*•]\s+/gm, '- ')
+    .replace(/^\s*(\|?\s*:?-{3,}:?\s*)+\|?\s*$/gm, '')
+    .replace(/^\s*([-*_]\s*){3,}$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 const normalize = (raw: string): string => {
   const n = raw.replace(/,/g, '');
   const [int = '0', frac] = n.split('.');

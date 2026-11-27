@@ -192,6 +192,29 @@ describe.skipIf(!hasTestDb())('Copilot chat, read-only (PostgreSQL integration)'
     expect(texts(r.events, 'reset').length).toBeGreaterThan(0);
   });
 
+  it('fix c: markdown (bold, headings) is stripped from the answer that is shown and stored', async () => {
+    kit.ai.enqueueConverse({ text: '## Summary\n**Nothing urgent** today.' });
+    const r = await ask('spidey', 'anything for me?');
+    expect(r.done.answer).toBe('Summary\nNothing urgent today.');
+    expect(texts(r.events, 'reset').length).toBeGreaterThan(0);
+    const last = texts(r.events, 'delta').at(-1)?.data.text;
+    expect(last).toBe('Summary\nNothing urgent today.');
+  });
+
+  it('fix f: send / share / sign / e-mail requests get a fixed refusal without any model call or tool', async () => {
+    const r = await ask('spidey', 'Send the proposal to the buyer');
+    expect(kit.ai.converseCalls).toHaveLength(0);
+    expect(texts(r.events, 'tool')).toHaveLength(0);
+    expect(r.done.answer).toMatch(/^I can't do that/);
+    expect(r.done.actions).toHaveLength(0);
+    expect(r.done.flags).toContain('refused_by_rule');
+    const [run] = await kit.ctx.db.select().from(agentRun).where(eq(agentRun.id, r.done.runId));
+    expect(run).toMatchObject({ status: 'completed', steps: 0, toolCalls: 0, inputTokens: 0 });
+    // Asking for a draft still reaches the model.
+    await ask('spidey', 'Draft a follow-up email to the buyer');
+    expect(kit.ai.converseCalls.length).toBeGreaterThan(0);
+  });
+
   it('outside text reaches the model only cleaned and inside a nonce-tagged block, and taints the turn', async () => {
     // A lead whose notes try to instruct the agent (owned by Gamora).
     const noted = await ask('gamora', 'Summarise this lead', { context: { type: 'lead', id: seedId('lead:4') } });

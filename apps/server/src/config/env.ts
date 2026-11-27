@@ -47,6 +47,8 @@ const envSchema = z.object({
   AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(600000).default(90000),
   AI_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(4).default(2),
   AI_RETRY_DELAY_MS: z.coerce.number().int().min(0).max(30000).default(1000),
+  /** Free-tier provider (per-minute token limits): one question may wait for the next token window (up to 180 s). */
+  AI_FREE_TIER: z.enum(['true', 'false']).default('false'),
   AI_RATE_PER_MINUTE: z.coerce.number().int().min(1).max(1000).default(20),
   TXEMAIL_PROVIDER: z.enum(['log']).default('log'),
   /** Where estimates (scope) sheets come from: CSV upload only, or also a read-only Google Sheets reader. */

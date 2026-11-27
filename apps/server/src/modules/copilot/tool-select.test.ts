@@ -49,6 +49,11 @@ describe('playbook choice', () => {
     expect(pickPlaybook('Score this lead', 'lead')?.text).toMatch(/CALL set_lead_score/);
     expect(pickPlaybook('Create follow-ups for my stalled deals', null)?.text).toMatch(/CALL THE TOOL/);
   });
+  it('stalled-deal questions get the fewest-tools steps; asking to create follow-ups stays an action', () => {
+    expect(pickPlaybook('Which deals in my team are stalled and what should we do?', null)?.name).toBe('stalled-deals');
+    expect(pickPlaybook('Show my stalled deals', null)?.text).toMatch(/ONE list_deals call with flag stalled/);
+    expect(pickPlaybook('Create follow-ups for my stalled deals', null)?.name).toBe('take-action');
+  });
   it('picks the report steps for figures and none for a plain lookup', () => {
     expect(pickPlaybook('What is my open pipeline value and weighted forecast?', null)?.name).toBe('pipeline-and-reports');
     expect(pickPlaybook('How many open deals do I have?', null)).toBeNull();

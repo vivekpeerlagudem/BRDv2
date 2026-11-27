@@ -15,6 +15,7 @@ export const PLAYBOOK_NAMES = [
   'my-day',
   'team-review',
   'take-action',
+  'stalled-deals',
 ] as const;
 export type PlaybookName = (typeof PLAYBOOK_NAMES)[number];
 
@@ -89,6 +90,14 @@ export const PLAYBOOKS: Record<PlaybookName, { version: number; text: string }> 
       '3. list_deals with flag stalled, then with flag past_close_date.',
       '4. list_proposals with status sent: sent but not viewed.',
       'Answer as a short list in that order, most urgent first. Offer to create follow-up tasks.',
+    ].join('\n'),
+  },
+  'stalled-deals': {
+    version: 1,
+    text: [
+      'Use the fewest tools: ONE list_deals call with flag stalled (for a manager it already covers the team). Nothing else unless the user asks for more.',
+      'Answer per deal: full name with alias, owner, stage and days in stage, then one concrete next step each.',
+      'Offer to create follow-up tasks; create them only if the user asks.',
     ].join('\n'),
   },
   'take-action': {

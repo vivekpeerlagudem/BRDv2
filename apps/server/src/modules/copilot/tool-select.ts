@@ -79,6 +79,7 @@ export function selectTools(input: { question: string; openType: RefType | null;
 }
 
 const PLAYBOOK_RULES: [PlaybookName, RegExp][] = [
+  ['stalled-deals', /\b(stalled|stuck)\b/i],
   ['my-day', /my day|what needs me|what should i (do|work on)|today'?s (plan|priorities)|start my day/i],
   ['team-review', /\bteam\b.*(review|doing|help|stalled|slow)|who (needs|may need) help|by (rep|person)|each (rep|person)/i],
   ['lead-triage', /\b(score|triage|qualify)\b.*\blead|\blead\b.*\b(score|triage)/i],
@@ -93,7 +94,11 @@ const ACTION = /\b(create|add|make|set up|score|save|note|log|accept|qualify|dis
 
 /** The one playbook whose steps go into the session block (an action request gets the "take-action" examples). */
 export function pickPlaybook(question: string, openType: RefType | null): { name: PlaybookName; text: string } | null {
-  for (const [name, re] of PLAYBOOK_RULES) if (re.test(question)) return { name, text: PLAYBOOKS[name].text };
+  for (const [name, re] of PLAYBOOK_RULES) {
+    // "Create follow-ups for my stalled deals" is an action: it gets the take-action examples below.
+    if (name === 'stalled-deals' && ACTION.test(question)) continue;
+    if (re.test(question)) return { name, text: PLAYBOOKS[name].text };
+  }
   if (/\bscore\b/i.test(question) && openType === 'lead') return { name: 'lead-triage', text: PLAYBOOKS['lead-triage'].text };
   if (ACTION.test(question)) return { name: 'take-action', text: PLAYBOOKS['take-action'].text };
   return null;

@@ -113,6 +113,10 @@ function parseArgs(raw: string): Record<string, unknown> {
   }
 }
 
+/** Text of a content given as an array of parts ([{type:'text', text}]); other part types are ignored. */
+const partsText = (v: unknown): string =>
+  Array.isArray(v) ? v.map((p) => (p && typeof p === 'object' && (p as Json).type === 'text' ? String((p as Json).text ?? '') : '')).join('') : '';
+
 export function mapHttpError(status: number, retryAfter: string | null, requestId?: string): AiProviderError {
   const base = { status, ...(requestId ? { providerRequestId: requestId } : {}) };
   if (status === 401 || status === 403) return new AiProviderError('auth', 'The AI provider rejected the configured credential', base);
@@ -361,6 +365,10 @@ export class OpenAiCompatibleProvider implements AiProvider {
     const ids = requestId ? { providerRequestId: requestId } : {};
 
     let text = '';
+    /** gpt-oss (Groq) streams its reasoning in delta.reasoning tagged with a channel. Only the "final" channel is answer
+     *  text; "analysis" is private reasoning and is NEVER passed on. */
+    let finalChannel = '';
+    let streamError: string | null = null;
     let finish = 'stop';
     let servedModel = model;
     let usage: Json = {};
@@ -390,7 +398,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
       }
       const choice = ((data.choices as Json[] | undefined) ?? [])[0] ?? {};
       const message = (choice.message ?? {}) as Json;
-      text = typeof message.content === 'string' ? message.content : '';
+      text = typeof message.content === 'string' ? message.content : partsText(message.content);
       takeCalls(message.tool_calls);
       finish = String(choice.finish_reason ?? 'stop');
       servedModel = String(data.model ?? model);
@@ -410,6 +418,9 @@ export class OpenAiCompatibleProvider implements AiProvider {
         } catch {
           return;
         }
+        // An error inside the stream (e.g. Groq "tool_use_failed" when the model wrote a malformed tool call).
+        const inStreamError = (chunk.error ?? ((chunk.x_groq ?? {}) as Json).error) as Json | string | undefined;
+        if (inStreamError) streamError = typeof inStreamError === 'string' ? 'error' : String(inStreamError.code ?? inStreamError.type ?? 'error');
         if (typeof chunk.model === 'string') servedModel = chunk.model;
         if (chunk.usage && typeof chunk.usage === 'object') usage = chunk.usage as Json;
         const choice = ((chunk.choices as Json[] | undefined) ?? [])[0];
@@ -419,6 +430,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
           text += delta.content;
           req.onTextDelta?.(delta.content);
         }
+        if (delta.channel === 'final' && typeof delta.reasoning === 'string') finalChannel += delta.reasoning;
         takeCalls(delta.tool_calls);
         if (choice.finish_reason) finish = String(choice.finish_reason);
       };
@@ -442,6 +454,12 @@ export class OpenAiCompatibleProvider implements AiProvider {
       }
     }
 
+    const failedWith = streamError as string | null; // set inside the stream callback
+    if (failedWith) throw new AiProviderError('server_error', `The AI provider stopped while answering (${failedWith.slice(0, 40)})`, ids);
+    if (!text && finalChannel) {
+      text = finalChannel;
+      req.onTextDelta?.(finalChannel);
+    }
     const content: AiContentBlock[] = [];
     if (text) content.push({ type: 'text', text });
     for (const [, c] of [...calls.entries()].sort((a, b) => a[0] - b[0])) {
@@ -455,6 +473,9 @@ export class OpenAiCompatibleProvider implements AiProvider {
       });
     }
     const hasCalls = content.some((b) => b.type === 'tool_call');
+    // Neither answer text nor a tool call (only private reasoning, or nothing): a provider fault, retried by the loop.
+    if (!hasCalls && !text && finish !== 'length' && finish !== 'content_filter')
+      throw new AiProviderError('server_error', 'The AI provider returned an empty answer', ids);
     const cached = Number(((usage.prompt_tokens_details ?? {}) as Json).cached_tokens ?? 0);
     return {
       content,

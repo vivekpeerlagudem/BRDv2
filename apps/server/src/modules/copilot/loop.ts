@@ -18,11 +18,11 @@ import * as proposals from '../proposals.ts';
 import { assertBudget, assertCopilotAllowed, costMicroUsd } from './budget.ts';
 import './actions.ts'; // registers the write tools and the action ledger with the policy engine
 import './assignments.ts'; // registers accept_assignment
-import { aliasesInArgs, CANT_SEE_SENTENCE, collectSources, logLookup, needsCantSee, newLookupLog } from './answer-rules.ts';
+import { aliasesInArgs, CANT_SEE_SENTENCE, collectSources, fixedRefusal, logLookup, needsCantSee, newLookupLog } from './answer-rules.ts';
 import { type ActionEvent, CAPS, executeTool, type ToolCall } from './policy.ts';
 import { PROMPT_VERSION, sessionBlock, systemPrompt } from './prompt.ts';
 import { loadCopilotSettings, modelFor } from './settings.ts';
-import { cleanAnswer, newNonce, ungroundedNumbers } from './text.ts';
+import { cleanAnswer, newNonce, stripMarkdown, ungroundedNumbers } from './text.ts';
 import { pickPlaybook, selectTools } from './tool-select.ts';
 import { AliasBook, getTool, notVisible, type RefType, type ToolDef, type ToolEnv, type TurnState, toolSpec, toolsForRole } from './tools.ts';
 
@@ -262,6 +262,17 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
   }
   emit({ event: 'status', data: { text: 'Thinking…' } });
 
+  // ── send / share / sign / e-mail: a fixed refusal by the server — no model call, no tool ──
+  const refusal = input.kind === 'chat' || input.kind === 'eval' ? fixedRefusal(input.question) : null;
+  if (refusal) {
+    answer = refusal;
+    flags.push('refused_by_rule');
+    newMessages.push({ role: 'user', content: [{ type: 'text', text: input.question }] }, { role: 'assistant', content: [{ type: 'text', text: refusal }] });
+    firstTokenMs = Math.round(performance.now() - started);
+    emit({ event: 'delta', data: { text: refusal } });
+    return finish();
+  }
+
   // ── context: static system rules → role tool list → session block → history → question ──
   const roleTools = toolsForRole(actor.role);
   const roleToolNames = roleTools.map((t) => t.name);
@@ -292,7 +303,7 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
     ...(input.history ?? []),
     userMessage,
   ];
-  const deadline = started + CAPS.maxSeconds * 1000;
+  const deadline = started + (ctx.config.AI_FREE_TIER === 'true' ? CAPS.maxSecondsFreeTier : CAPS.maxSeconds) * 1000;
   const userRef = sha256Hex(`ai-user:${actor.userId}`).slice(0, 32);
   let regenerated = false;
 
@@ -434,8 +445,11 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
     }
 
     // ── a final answer: plain text, then the grounding check ──
-    const cleaned = cleanAnswer(text);
-    if (cleaned.removed > 0) flags.push('links_or_images_removed');
+    const linkFree = cleanAnswer(text);
+    // Plain text only: markdown marks (bold, headings, code, tables) are stripped before the answer is shown.
+    const plain = stripMarkdown(linkFree.text);
+    const cleaned = { text: plain, removed: linkFree.removed + (plain !== linkFree.text ? 1 : 0) };
+    if (linkFree.removed > 0) flags.push('links_or_images_removed');
     const ungrounded = ungroundedNumbers(cleaned.text, [...toolResults, input.question, session]);
     if (ungrounded.length && !regenerated && steps < CAPS.maxSteps) {
       regenerated = true;

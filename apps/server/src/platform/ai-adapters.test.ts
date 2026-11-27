@@ -174,6 +174,66 @@ describe('OpenAI-compatible driver', () => {
     await expect(unset.converse(request())).rejects.toMatchObject({ kind: 'auth' });
   });
 
+  describe('gpt-oss on Groq (recorded response shapes)', () => {
+    const head = { id: 'chatcmpl-1', object: 'chat.completion.chunk', model: 'openai/gpt-oss-120b', x_groq: { id: 'req_1' } };
+    const usage = { x_groq: { usage: { prompt_tokens: 2158, completion_tokens: 42 } }, usage: { prompt_tokens: 2158, completion_tokens: 42 } };
+    const reasoning = (text: string, channel = 'analysis') => ({ ...head, choices: [{ index: 0, delta: { reasoning: text, channel } }] });
+
+    it('never passes on the analysis channel; answers from the final channel when content is empty', async () => {
+      const deltas: string[] = [];
+      const provider = new OpenAiCompatibleProvider({
+        baseUrl: 'https://api.groq.example/openai/v1',
+        apiKey: KEY,
+        fetch: async () =>
+          sseBody([
+            { ...head, choices: [{ index: 0, delta: { role: 'assistant', content: '' } }] },
+            reasoning('The user wants leads. SECRET-REASONING should never be shown.'),
+            reasoning('Call Pepper Potts first: her lead is new.', 'final'),
+            { ...head, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], ...usage },
+          ]),
+      });
+      const result = await provider.converse(request({ onTextDelta: (t) => deltas.push(t) }));
+      expect(result.content).toEqual([{ type: 'text', text: 'Call Pepper Potts first: her lead is new.' }]);
+      expect(JSON.stringify(result) + deltas.join('')).not.toContain('SECRET-REASONING');
+      expect(result).toMatchObject({ stopReason: 'end', inputTokens: 2158, outputTokens: 42 });
+    });
+
+    it('an error chunk inside the stream (tool_use_failed) is a retryable provider error, not an empty answer', async () => {
+      const provider = new OpenAiCompatibleProvider({
+        baseUrl: 'https://api.groq.example/openai/v1',
+        apiKey: KEY,
+        fetch: async () =>
+          sseBody([
+            reasoning('Thinking about which tool to call.'),
+            { error: { message: 'Failed to call a function. Please adjust your prompt.', type: 'invalid_request_error', code: 'tool_use_failed' } },
+          ]),
+      });
+      const error = await provider.converse(request({ onTextDelta: () => {} })).catch((e) => e);
+      expect(error).toMatchObject({ name: 'AiProviderError', kind: 'server_error', retryable: true });
+      expect(String(error.message)).toContain('tool_use_failed');
+    });
+
+    it('only private reasoning and no answer is a retryable provider error', async () => {
+      const provider = new OpenAiCompatibleProvider({
+        baseUrl: 'https://api.groq.example/openai/v1',
+        apiKey: KEY,
+        fetch: async () => sseBody([reasoning('Hmm.'), { ...head, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], ...usage }]),
+      });
+      await expect(provider.converse(request({ onTextDelta: () => {} }))).rejects.toMatchObject({ kind: 'server_error', retryable: true });
+    });
+
+    it('reads content given as an array of text parts (non-streaming)', async () => {
+      const provider = new OpenAiCompatibleProvider({
+        baseUrl: 'https://api.groq.example/openai/v1',
+        apiKey: KEY,
+        fetch: async () =>
+          json({ model: 'm', choices: [{ finish_reason: 'stop', message: { content: [{ type: 'text', text: 'Hello' }], reasoning: 'private' } }], usage: {} }),
+      });
+      const result = await provider.converse(request());
+      expect(result.content).toEqual([{ type: 'text', text: 'Hello' }]);
+    });
+  });
+
   it('reads the x-ratelimit reset format', () => {
     expect(parseResetMs('990ms')).toBe(990);
     expect(parseResetMs('7.66s')).toBeCloseTo(7660);
