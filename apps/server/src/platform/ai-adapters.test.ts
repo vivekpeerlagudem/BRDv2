@@ -281,6 +281,27 @@ describe('OpenAI-compatible driver', () => {
       expect(c.slept).toHaveLength(1); // 7,900 left: no wait
     });
 
+    it('regression: an empty budget and a prompt bigger than the minute limit waits for the full minute and sends (never fails unsent)', async () => {
+      const { c, now, sleep } = clock();
+      const replies = [ok({ 'x-ratelimit-limit-tokens': '8000', 'x-ratelimit-remaining-tokens': '0', 'x-ratelimit-remaining-requests': '900' }), ok({})];
+      let sent = 0;
+      const provider = new OpenAiCompatibleProvider({
+        baseUrl: 'https://llm.example/v1',
+        apiKey: KEY,
+        now,
+        sleep,
+        fetch: async () => {
+          sent++;
+          return replies.shift() ?? ok({});
+        },
+      });
+      await provider.converse(request({ timeoutMs: 60_000 }));
+      const big = 'x'.repeat(40_000); // about 11,000 estimated tokens: more than the 8,000-token minute
+      await expect(provider.converse(request({ timeoutMs: 60_000, system: big }))).resolves.toMatchObject({ stopReason: 'end' });
+      expect(sent).toBe(2);
+      expect(c.slept).toEqual([60_000]); // waited for the budget, outside the call's 60 s timeout
+    });
+
     it('on 429 waits the time the provider asks, then retries; a long wait fails at once without retrying', async () => {
       const { c, now, sleep } = clock();
       let calls = 0;

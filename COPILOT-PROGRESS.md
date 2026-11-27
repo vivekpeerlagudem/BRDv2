@@ -230,6 +230,16 @@ Resume rule: read this file, continue from the next unfinished milestone, update
     The large dataset (about 150 leads, canaries, injection texts: seedCopilotDemo) is unchanged and used only by the
     Copilot tests and `pnpm copilot:eval` on crm_test. Live checks g and h need it, so on crm_dev they now come from
     the eval (tasks P0x and I0x) instead.
+59. **Reseeding crm_dev while a live eval runs: `AI_PROVIDER=fake pnpm db:seed:avengers`** (inline, seed process
+    only; process.loadEnvFile does not override an env var that is already set). On 2026-11-27 the reseeds ran with
+    the provider from .env.local (Groq): their 4 lead-triage calls went to gpt-oss-20b (a separate budget) and their
+    3 weekly-report and 1 sales-brief calls (13:22-13:25 UTC) were themselves refused with 429 (the reports finished
+    without AI text). The eval's 429s began at 13:11:16, before that reseed, and kept the same rhythm through it, so
+    there is no sign the reseed caused eval failures; earlier reseed attempts' calls cannot be checked (each reseed
+    wipes ai_usage on crm_dev). The large dataset is seeded into crm_test by setupWorld in
+    modules/copilot/evals/harness.ts (seedCopilotDemo) for `pnpm copilot:eval`, and in beforeAll of the copilot-chat,
+    copilot-actions, copilot-agents and copilot-foundations integration tests; the eval CLI refuses to run without
+    TEST_DATABASE_URL.
 
 ## Open issues
 

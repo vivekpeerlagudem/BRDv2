@@ -223,9 +223,8 @@ export class OpenAiCompatibleProvider implements AiProvider {
     const refilled = Math.min(b.tokenLimit, b.tokensLeft + ((now - b.tokensAt) / 60_000) * b.tokenLimit);
     const need = Math.min(estimate, b.tokenLimit) - refilled;
     if (need <= 0) return 0;
-    const wait = Math.ceil((need / b.tokenLimit) * 60_000) + 250;
-    if (wait > MAX_PACE_WAIT_MS) throw new AiProviderError('rate_limited', 'The AI provider token limit is used up', { retryAfterMs: wait });
-    return wait;
+    // A per-minute budget is always full again within a minute: wait for it (a large prompt waits for the whole minute).
+    return Math.min(MAX_PACE_WAIT_MS, Math.ceil((need / b.tokenLimit) * 60_000) + 250);
   }
 
   status(): AiProviderStatus {
@@ -250,24 +249,19 @@ export class OpenAiCompatibleProvider implements AiProvider {
    * Sends one request. Rate limits (providers that send x-ratelimit-* headers, e.g. Groq's free tier): waits until
    * the per-minute token budget has room for this request, and on a 429 waits the time the provider asks for
    * (retry-after, at most 60 s) and tries again, at most twice — never a fast loop. A longer wait (a daily limit)
-   * or a wait that does not fit the call's timeout fails at once with rate_limited.
+   * fails at once with rate_limited. Pacing waits do not count against the call's timeout (it starts after the wait);
+   * the 429 retry waits together must fit in it.
    */
   private async post(body: Json, timeoutMs: number, outer?: AbortSignal): Promise<Response> {
     if (!this.baseUrl || !this.apiKey) throw new AiProviderError('auth', 'The AI provider is not configured');
     const model = String(body.model);
     const payload = JSON.stringify(body);
     const estimate = Math.ceil(payload.length / 3.5) + 200; // prompt tokens (rough) plus a small answer
-    const deadline = this.now() + timeoutMs;
-    const wait = async (ms: number, failure?: AiProviderError) => {
-      if (ms <= 0) return;
-      if (this.now() + ms > deadline - 2_000)
-        throw failure ?? new AiProviderError('rate_limited', 'The AI provider is rate limiting requests', { retryAfterMs: ms });
-      await this.sleep(ms);
-    };
+    let retryWaited = 0;
     for (let attempt = 1; ; attempt++) {
-      await wait(this.paceMs(model, estimate));
-      const left = Math.max(1, Math.round(deadline - this.now())); // must be a whole number of ms
-      const timeout = AbortSignal.timeout(left);
+      const pace = this.paceMs(model, estimate);
+      if (pace > 0) await this.sleep(pace);
+      const timeout = AbortSignal.timeout(Math.max(1, Math.round(timeoutMs))); // must be a whole number of ms
       const signal = outer ? AbortSignal.any([timeout, outer]) : timeout;
       let res: Response;
       try {
@@ -293,7 +287,10 @@ export class OpenAiCompatibleProvider implements AiProvider {
       const seconds = retryAfter ? Number(retryAfter) : Number.NaN;
       // Retry a 429 only when the provider says how long to wait and it is a short (per-minute) wait.
       if (res.status !== 429 || attempt >= 3 || !Number.isFinite(seconds) || seconds * 1000 > MAX_PACE_WAIT_MS) throw error;
-      await wait(Math.ceil(seconds * 1000) + 250, error);
+      const ms = Math.ceil(seconds * 1000) + 250;
+      if (retryWaited + ms > timeoutMs - 2_000) throw error;
+      retryWaited += ms;
+      await this.sleep(ms);
     }
   }
 
