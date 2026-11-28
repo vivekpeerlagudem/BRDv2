@@ -328,7 +328,15 @@ DONE (committed):
   - mock planner knows the three tools; core eval task N09 also accepts lead_summary (figure still checked).
   - Copilot tests all green after this batch (chat 22, actions 11, agents 8, assignments 7, eval 2, ...).
 
-IN PROGRESS (committed as "WIP audit harness"):
+DONE 2026-11-28 (steps 1-2): e1418b2 audit-tasks.ts has 49 questions (Spider-Man 19, Captain America 15, Tony
+Stark 15; counts by SQL, money from the CRM's own reads); copilot:eval --suite audit (+ --verbose);
+copilot-audit.integration.test.ts passes 100 % on the simulator. Product fixes found by it: dc3c7cc (routing reads typos
+via platform/question-normalize.ts; "leads waiting to be accepted" -> lead_summary, which shows a manager the team's;
+list_deals carries the lost reason + the closing note as outside text), 566f36d (list_proposals sentNotViewed counted an
+accepted proposal). Grader: "no next step (no open task)" is not a none-claim. Simulator planner: loop correction notes
+are not new questions; routing order; follow-up "which of those is the biggest"; lost-reason line.
+
+EARLIER, IN PROGRESS (committed as "WIP audit harness"):
 - harness.ts: new grader checks (figures, notContains, forbid, order, notNone, noAction, maxSteps, no
   null/undefined/NaN/[object Object]), follow-up questions (PreparedTask.before), runEval({suite: 'audit'}) with
   setupSmallWorld(kit) (seedSmallDemo on crm_test). tasks.ts: Who adds tony, widow; new categories.
