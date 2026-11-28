@@ -150,7 +150,8 @@ export const TASKS: EvalTask[] = [
     prepare: async () => ({
       who: 'gamora',
       question: 'How many new leads do I have?',
-      expect: { anyTool: ['list_leads'], numbers: { tool: 'list_leads', input: { status: 'new' }, pick: pick(['total']) } },
+      // lead_summary (one deterministic call) gives the same count; the figure is still checked against list_leads.
+      expect: { anyTool: ['list_leads', 'lead_summary'], numbers: { tool: 'list_leads', input: { status: 'new' }, pick: pick(['total']) } },
     }),
   },
   {

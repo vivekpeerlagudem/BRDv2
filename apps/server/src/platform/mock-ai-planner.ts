@@ -269,6 +269,11 @@ export const planStep: MockPlanner = (req, mode) => {
     if (/weekly report/.test(q) && has('weekly_report_status')) return call('weekly_report_status');
     if (/each (sales ?person|salesperson|rep)|salespeople|per (rep|person)|how is (my|the) team/.test(q) && has('team_performance'))
       return call('team_performance');
+    if (/call (first|next|today)|who (should|do) i (call|contact)|priorit/.test(q) && has('call_list')) return call('call_list');
+    if (/how many (new )?leads|leads? (do i have|did i get|today|this week|in total)|total leads|new leads/.test(q) && has('lead_summary'))
+      return call('lead_summary');
+    if (/\brisks?\b|risky|need(s|ing)? attention|in trouble|slipping|no next step/.test(q) && !/create|follow-?ups? for/.test(q) && has('deal_risks'))
+      return call('deal_risks');
     if (/who needs help|by rep|by owner|team/.test(q) && has('pipeline_report'))
       return call('pipeline_report', { parts: ['by_owner', 'rep_performance', 'attention'] });
     if (/pipeline|forecast|weighted/.test(q) && has('pipeline_report')) return call('pipeline_report', { parts: ['totals', 'by_stage', 'won_lost'] });

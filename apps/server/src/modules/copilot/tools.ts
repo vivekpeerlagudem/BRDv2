@@ -134,6 +134,11 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
   run: (env: ToolEnv, input: z.infer<S>) => Promise<ToolOutput>;
   /** Never offered to a model and refused when a model calls it: only server code (a background job) may use it. */
   systemOnly?: boolean;
+  /**
+   * A complete answer written by code from this tool's result (no AI wording, no second model step). Used when the
+   * question was answered by this one tool call; return null to let the model write the answer instead.
+   */
+  answer?: (data: Record<string, unknown>) => string | null;
 }
 export const ALL: CopilotRole[] = ['admin', 'sales_manager', 'salesperson'];
 const tool = <S extends z.ZodObject>(def: ToolDef<S>): ToolDef => def as unknown as ToolDef;
@@ -815,23 +820,39 @@ const teamPerformance = tool({
     for (const o of r.pipelineByOwner) people.set(o.ownerId, o.owner);
     for (const p of r.reps) people.set(p.userId, p.name);
     for (const a of r.activity) people.set(a.userId, a.name);
-    const rows = [...people].map(([userId, name]) => {
-      const pipe = r.pipelineByOwner.find((o) => o.ownerId === userId);
-      const rep = r.reps.find((p) => p.userId === userId);
-      const act = r.activity.find((a) => a.userId === userId);
+    // CRM risk flags per person (the same attention list as the Reports page), so labels are never guessed.
+    const flagsOf = (name: string) => {
+      const mine = (r.attention as { owner: string; reasons: string[] }[]).filter((a) => a.owner === name);
       return {
-        ref: turn.aliases.alias('user', userId, name),
-        name,
-        openDeals: pipe?.count ?? 0,
-        pipelineValue: pipe?.value ?? '0.00',
-        weightedForecast: pipe?.weighted ?? '0.00',
-        dealsWon: rep?.won ?? 0,
-        dealsLost: rep?.lost ?? 0,
-        revenueWon: rep?.wonRevenue ?? '0.00',
-        winRatePercent: rep?.winRate ?? null,
-        activitiesLogged: (act?.calls ?? 0) + (act?.meetings ?? 0) + (act?.notes ?? 0) + (act?.tasksCompleted ?? 0),
+        stalledDeals: mine.filter((a) => a.reasons.includes('stalled')).length,
+        pastCloseDateDeals: mine.filter((a) => a.reasons.includes('overdue')).length,
+        unviewedProposals: mine.filter((a) => a.reasons.includes('unviewed_proposal')).length,
       };
-    });
+    };
+    const rows = [...people]
+      .map(([userId, name]) => {
+        const pipe = r.pipelineByOwner.find((o) => o.ownerId === userId);
+        const rep = r.reps.find((p) => p.userId === userId);
+        const act = r.activity.find((a) => a.userId === userId);
+        const won = rep?.won ?? 0;
+        const lost = rep?.lost ?? 0;
+        return {
+          ref: turn.aliases.alias('user', userId, name),
+          name,
+          openDeals: pipe?.count ?? 0,
+          pipelineValue: pipe?.value ?? '0.00',
+          weightedForecast: pipe?.weighted ?? '0.00',
+          dealsWon: won,
+          dealsLost: lost,
+          revenueWon: rep?.wonRevenue ?? '0.00',
+          // No closed deals in the period: no win rate (never "null").
+          ...(won + lost > 0 && rep?.winRate !== null && rep?.winRate !== undefined ? { winRatePercent: rep.winRate } : {}),
+          activitiesLogged: (act?.calls ?? 0) + (act?.meetings ?? 0) + (act?.notes ?? 0) + (act?.tasksCompleted ?? 0),
+          ...flagsOf(name),
+        };
+      })
+      // Only people who own deals (open, or closed in the period): an admin without deals is not a salesperson.
+      .filter((p) => p.openDeals > 0 || p.dealsWon + p.dealsLost > 0);
     rows.sort((a, b) => a.name.localeCompare(b.name));
     return {
       data: {
@@ -844,6 +865,30 @@ const teamPerformance = tool({
         rows,
       },
     };
+  },
+  answer(d) {
+    const rows = (d.rows ?? []) as Record<string, string | number | undefined>[];
+    const cur = String(d.currency ?? 'USD');
+    if (!rows.length) return `Nobody in ${d.scope === 'organization' ? 'the company' : d.scope === 'team' ? 'your team' : 'your scope'} owns deals right now.`;
+    const lines = rows.map((p) => {
+      const parts = [
+        `${p.openDeals} open ${p.openDeals === 1 ? 'deal' : 'deals'}`,
+        `pipeline ${cur} ${p.pipelineValue}`,
+        `forecast ${cur} ${p.weightedForecast}`,
+        `won ${p.dealsWon} (${cur} ${p.revenueWon})`,
+        `lost ${p.dealsLost}`,
+        p.winRatePercent !== undefined ? `win rate ${p.winRatePercent} %` : 'no closed deals yet',
+        `${p.activitiesLogged} ${p.activitiesLogged === 1 ? 'activity' : 'activities'} logged`,
+      ];
+      const flags = [
+        Number(p.stalledDeals) ? `${p.stalledDeals} stalled` : null,
+        Number(p.pastCloseDateDeals) ? `${p.pastCloseDateDeals} past close date` : null,
+        Number(p.unviewedProposals) ? `${p.unviewedProposals} proposal not viewed` : null,
+      ].filter(Boolean);
+      return `- ${p.name}: ${parts.join(', ')}${flags.length ? `. Needs attention: ${flags.join(', ')}` : ''}.`;
+    });
+    const quiet = rows.filter((p) => Number(p.activitiesLogged) === 0).map((p) => p.name);
+    return `Team performance, ${d.from} to ${d.to} (open pipeline as of today):\n${lines.join('\n')}${quiet.length ? `\nNo activity logged in the period: ${quiet.join(', ')}.` : ''}`;
   },
 });
 

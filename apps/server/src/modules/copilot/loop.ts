@@ -22,7 +22,9 @@ import {
   aliasesInArgs,
   CANT_SEE_SENTENCE,
   collectSources,
+  couldntCheckSentence,
   fixedRefusal,
+  honestyIssue,
   isFigureQuestion,
   logLookup,
   missingFigures,
@@ -34,6 +36,7 @@ import { type ActionEvent, CAPS, executeTool, type ToolCall } from './policy.ts'
 import { PROMPT_VERSION, sessionBlock, systemPrompt } from './prompt.ts';
 import { loadCopilotSettings, modelFor } from './settings.ts';
 import { cleanAnswer, formatMoney, newNonce, stripMarkdown, ungroundedNumbers } from './text.ts';
+import './summary-tools.ts'; // registers lead_summary, call_list, deal_risks
 import { pickPlaybook, selectTools } from './tool-select.ts';
 import { AliasBook, getTool, notVisible, type RefType, type ToolDef, type ToolEnv, type TurnState, toolSpec, toolsForRole } from './tools.ts';
 
@@ -110,6 +113,9 @@ const STATUS_TEXT: Record<string, string> = {
   weekly_report_status: 'Checking weekly reports…',
   assignment_stats: 'Checking lead response times…',
   list_users: 'Looking up colleagues…',
+  lead_summary: 'Counting leads…',
+  call_list: 'Ranking your leads…',
+  deal_risks: 'Checking deal risks…',
   team_performance: 'Comparing the team…',
   get_playbook: 'Planning the steps…',
 };
@@ -327,6 +333,7 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
   let regenerated = false;
   let completed = false;
   let busyRetries = 0;
+  let honestyRetried = false;
 
   while (true) {
     if (steps >= CAPS.maxSteps || performance.now() > deadline || totals.inputTokens > CAPS.maxInputTokens || (cost ?? 0) > CAPS.maxCostMicroUsd) {
@@ -504,6 +511,27 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
       });
       messages.push(resultMessage);
       newMessages.push(resultMessage);
+      // One deterministic tool answered the question: its code-written answer is final (no model wording, no extra
+      // step). Only on the first tool step, with exactly one successful call to a tool that has an answer().
+      if (calls.length === 1 && toolOutputs.length === 1 && results[0] && !results[0].isError) {
+        const def = getTool((calls[0] as ToolCall).name);
+        let text: string | null = null;
+        try {
+          text = def?.answer ? def.answer(JSON.parse(results[0].content)) : null;
+        } catch {
+          text = null;
+        }
+        if (text) {
+          answer = formatMoney(text, settings.currency);
+          flags.push('answered_by_tool');
+          if (firstTokenMs === null) firstTokenMs = Math.round(performance.now() - started);
+          emit({ event: 'delta', data: { text: answer } });
+          const said: AiMessage = { role: 'assistant', content: [{ type: 'text', text: answer }] };
+          messages.push(said);
+          newMessages.push(said);
+          break;
+        }
+      }
       continue;
     }
 
@@ -551,6 +579,21 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
       newMessages.push(note);
       continue;
     }
+    // Honesty: no "none" without a successful lookup, no "can't see" without a real miss, no invented risk labels.
+    const honesty = honestyIssue({ answer: cleaned.text, question: input.question, offeredTools: roleToolNames, log: lookups, toolResults });
+    if (honesty && !honestyRetried && steps < CAPS.maxSteps) {
+      honestyRetried = true;
+      emit({ event: 'reset', data: {} });
+      emit({ event: 'status', data: { text: 'Checking the answer…' } });
+      const note: AiMessage = { role: 'user', content: [{ type: 'text', text: honesty.note }] };
+      messages.push(note);
+      newMessages.push(note);
+      continue;
+    }
+    if (honesty) {
+      flags.push(honesty.flag);
+      if (honesty.replacement !== null) cleaned.text = honesty.replacement;
+    }
     answer = cleaned.text || "I don't have an answer for that.";
     if (ungrounded.length) {
       // Shown ONCE, as the yellow warning line under the answer (with the figures), not inside the answer text.
@@ -562,6 +605,13 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
       // What was streamed differs from the checked answer: the client replaces it.
       emit({ event: 'reset', data: {} });
       emit({ event: 'delta', data: { text: answer } });
+    }
+    // A tool that failed and was never retried successfully: say so, in the same plain words, never silently.
+    const couldnt = couldntCheckSentence(answer, lookups);
+    if (couldnt) {
+      answer = `${answer}\n\n${couldnt}`;
+      flags.push('tool_failed');
+      emit({ event: 'delta', data: { text: `\n\n${couldnt}` } });
     }
     // A lookup that found nothing (or a capability this role lacks) is always said in the same plain words.
     if (needsCantSee({ answer, question: input.question, offeredTools: roleToolNames, log: lookups })) {

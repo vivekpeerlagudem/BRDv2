@@ -57,6 +57,8 @@ export function setWriteHandler(handler: WriteHandler): void {
   writeHandler = handler;
 }
 
+import { normalizeToolInput } from './input-normalize.ts';
+
 const err = (code: string, extra: Record<string, unknown> = {}) => JSON.stringify({ error: code, ...extra });
 
 export async function executeTool(env: ToolEnv, call: ToolCall): Promise<ToolExecution> {
@@ -67,16 +69,24 @@ export async function executeTool(env: ToolEnv, call: ToolCall): Promise<ToolExe
   if (env.turn.toolCalls >= CAPS.maxToolCalls)
     return { content: err('tool_limit_reached', { note: 'Answer now with what you already have.' }), isError: true, outcome: 'limit', tier: tool.tier };
   env.turn.toolCalls++;
-  // Some models send an empty key for a tool without parameters ({"": ""}): that key carries nothing and is dropped.
-  // Every other unknown key is still rejected (strict).
-  const input =
-    call.input && typeof call.input === 'object' && !Array.isArray(call.input)
-      ? Object.fromEntries(Object.entries(call.input).filter(([k]) => k !== ''))
-      : call.input;
+  // Robust to how models call tools: empty keys dropped, natural dates, names for owners and records, clamped limits,
+  // case-insensitive enum values (input-normalize.ts). Unknown keys and wrong values are still rejected, with a short
+  // actionable message that names the allowed arguments.
+  const input = await normalizeToolInput(env, tool, call.input);
   const parsed = (tool.input as z.ZodObject).strict().safeParse(input);
   if (!parsed.success) {
+    const allowed = Object.keys((tool.input as z.ZodObject).shape);
     const issues = parsed.error.issues.slice(0, 4).map((i) => `${i.path.join('.') || '(input)'}: ${i.message}`);
-    return { content: err('invalid_input', { issues }), isError: true, outcome: 'invalid_input', tier: tool.tier };
+    return {
+      content: err('invalid_input', {
+        issues,
+        allowedArguments: allowed,
+        note: allowed.length ? 'Call again with only these arguments.' : 'This tool takes no arguments: call it with {}.',
+      }),
+      isError: true,
+      outcome: 'invalid_input',
+      tier: tool.tier,
+    };
   }
   try {
     if (tool.tier === 'read') {

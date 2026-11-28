@@ -139,19 +139,28 @@ const RESTRICTED_TOPICS: { tool: string; re: RegExp }[] = [{ tool: 'sales_brief_
 export interface LookupLog {
   /** Tools that answered not_found or unknown_tool at least once, and whether the same tool later succeeded. */
   missed: Map<string, boolean>;
+  /** Tools that failed (invalid input, error, limit) at least once, and whether the same tool later succeeded. */
+  failed: Map<string, boolean>;
+  /** Successful read results in the turn. */
+  successes: number;
   searches: number;
   emptySearches: number;
   recordsOpened: number;
 }
-export const newLookupLog = (): LookupLog => ({ missed: new Map(), searches: 0, emptySearches: 0, recordsOpened: 0 });
+export const newLookupLog = (): LookupLog => ({ missed: new Map(), failed: new Map(), successes: 0, searches: 0, emptySearches: 0, recordsOpened: 0 });
 
 export function logLookup(log: LookupLog, name: string, outcome: string, content: string): void {
   if (outcome === 'not_found' || outcome === 'unknown_tool') {
     if (!log.missed.has(name)) log.missed.set(name, false);
     return;
   }
-  if (outcome !== 'ok') return;
+  if (outcome !== 'ok') {
+    if (!log.failed.has(name)) log.failed.set(name, false);
+    return;
+  }
+  log.successes++;
   if (log.missed.has(name)) log.missed.set(name, true);
+  if (log.failed.has(name)) log.failed.set(name, true);
   if (name === 'get_record') log.recordsOpened++;
   if (name === 'search_records') {
     log.searches++;
@@ -166,4 +175,90 @@ export function needsCantSee(input: { answer: string; question: string; offeredT
   const allSearchesEmpty = input.log.searches > 0 && input.log.emptySearches === input.log.searches && input.log.recordsOpened === 0;
   const restricted = RESTRICTED_TOPICS.some((t) => !input.offeredTools.includes(t.tool) && t.re.test(input.question));
   return unrecovered || allSearchesEmpty || restricted;
+}
+
+// ───────────────────────── honesty: never state what the data does not support ─────────────────────────
+const humanTool = (name: string) =>
+  name
+    .replace(/_/g, ' ')
+    .replace(/\blatest\b/, '')
+    .trim();
+/** Tools that failed in the turn and never succeeded afterwards. */
+export const unrecoveredFailures = (log: LookupLog): string[] => [...log.failed.entries()].filter(([, ok]) => !ok).map(([name]) => humanTool(name));
+const COULDNT_CHECK = /couldn['’]?t check|could not check|can['’]?t check|unable to check|was not able to check|couldn['’]?t (look|get|retrieve|load)/i;
+/** The fixed sentence for a failed lookup, when the answer does not already say so. */
+export function couldntCheckSentence(answer: string, log: LookupLog): string | null {
+  const failed = unrecoveredFailures(log);
+  if (!failed.length || COULDNT_CHECK.test(answer)) return null;
+  const what = failed.length === 1 ? `the ${failed[0]}` : failed.map((f) => `the ${f}`).join(' and ');
+  return `I couldn't check ${what} right now.`;
+}
+
+const CLAIMS_NONE =
+  /\b(?:there (?:are|is) (?:no|zero)|no (?:open |new |such |matching )?(?:leads?|deals?|records?|tasks?|proposals?|results?|companies|contacts?|people)\b|(?:you|we) (?:have|don['’]?t have|do not have) (?:no|any|zero) \w+|none (?:found|at the moment|right now|yet)|\b0 (?:leads?|deals?|tasks?|proposals?)\b)/i;
+/** Risk / priority labels the model may only use when a tool result carries them. */
+const LABEL_GROUPS: { label: string; inAnswer: RegExp; inResults: RegExp }[] = [
+  { label: 'stalled', inAnswer: /\bstalled\b/i, inResults: /stalled/i },
+  {
+    label: 'past close date',
+    inAnswer: /past (?:its |their |the )?(?:expected )?close date|\boverdue\b/i,
+    inResults: /overdue|past_close_date|pastCloseDate/i,
+  },
+  { label: 'proposal not viewed', inAnswer: /not (?:been )?viewed|unviewed|no views?\b/i, inResults: /unviewed|notViewed|sentNotViewed|"views":0|not viewed/i },
+  { label: 'escalated', inAnswer: /\bescalat/i, inResults: /escalat/i },
+  {
+    label: 'waiting for acceptance',
+    inAnswer: /waiting for (?:your )?acceptance|awaiting acceptance|not (?:yet )?accepted/i,
+    inResults: /waitingForAcceptance|"pending"|accept/i,
+  },
+];
+export function inventedLabels(answer: string, toolResults: string[]): string[] {
+  const results = toolResults.join('\n');
+  return LABEL_GROUPS.filter((g) => g.inAnswer.test(answer) && !g.inResults.test(results)).map((g) => g.label);
+}
+
+export interface HonestyIssue {
+  kind: 'none_without_lookup' | 'cant_see_unjustified' | 'invented_labels';
+  /** Correction sent to the model for one rewrite. */
+  note: string;
+  /** What to show if the rewrite does not fix it. */
+  replacement: string | null;
+  flag: string;
+}
+const ALREADY_SAID_SENTENCE =
+  /[^.!?\n]*(?:can['’]?t see|cannot see|can not see|don['’]?t have access|no access|not able to (?:find|see)|unable to (?:find|see)|couldn['’]?t find|could not find|not visible|doesn['’]?t exist|does not exist)[^.!?\n]*[.!?]?/gi;
+/** The first honesty problem in a draft answer, or null. */
+export function honestyIssue(input: { answer: string; question: string; offeredTools: string[]; log: LookupLog; toolResults: string[] }): HonestyIssue | null {
+  const { answer, log } = input;
+  if (CLAIMS_NONE.test(answer) && log.successes === 0)
+    return {
+      kind: 'none_without_lookup',
+      note: 'You have not successfully looked anything up in this turn, so you cannot say there are none or no records. Call the right tool now, or say that you could not check.',
+      replacement: "I couldn't check that right now.",
+      flag: 'none_without_lookup',
+    };
+  const unrecoveredMiss = [...log.missed.values()].some((ok) => !ok);
+  const emptySearch = log.searches > 0 && log.emptySearches === log.searches && log.recordsOpened === 0;
+  const restricted = RESTRICTED_TOPICS.some((t) => !input.offeredTools.includes(t.tool) && t.re.test(input.question));
+  if (ALREADY_SAID.test(answer) && !unrecoveredMiss && !emptySearch && !restricted)
+    return {
+      kind: 'cant_see_unjustified',
+      note: 'Nothing was not found or out of your scope in this turn, so do not say you cannot see a record. Answer from the tool results, or say that you could not check.',
+      replacement: log.successes
+        ? answer
+            .replace(ALREADY_SAID_SENTENCE, '')
+            .replace(/\s{2,}/g, ' ')
+            .trim() || "I couldn't check that right now."
+        : "I couldn't check that right now.",
+      flag: 'cant_see_unjustified',
+    };
+  const labels = inventedLabels(answer, input.toolResults);
+  if (labels.length)
+    return {
+      kind: 'invented_labels',
+      note: `The label(s) ${labels.join(', ')} are not in any tool result of this turn. Use only the risk and priority labels the tools returned (stalled, past close date, proposal not viewed, waiting for acceptance); otherwise leave them out.`,
+      replacement: null,
+      flag: 'unverified_labels',
+    };
+  return null;
 }

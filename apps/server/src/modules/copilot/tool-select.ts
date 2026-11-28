@@ -15,10 +15,29 @@ type Group = 'deals' | 'dealChanges' | 'leads' | 'tasks' | 'notes' | 'reports' |
 
 /** Always offered: find and open records. */
 const CORE = ['search_records', 'get_record', 'get_timeline'];
+/** Questions answered by one deterministic tool: offered alone with the core tools. */
+const DIRECT: [string, RegExp][] = [
+  [
+    'call_list',
+    /\b(?:call|contact|phone|reach out to|follow up with) (?:first|next|today)|who (?:should|do) i (?:call|contact|phone)|priorit|which lead(?:s)? (?:first|should i)/i,
+  ],
+  [
+    'lead_summary',
+    /how many (?:new )?leads|leads? (?:do i have|did i get|came in|today|this week|this month|in total)|total leads|lead (?:count|numbers|summary)|new leads/i,
+  ],
+  [
+    'deal_risks',
+    // General risk questions only. A question about ONE flag ("how many stalled deals", "show my stalled deals",
+    // "past their close date") stays on list_deals with that flag, which counts exactly that flag.
+    /\b(?:at )?risks?\b|risky|need(?:s|ing)? attention|in trouble|slipping|no next step/i,
+  ],
+];
 const GROUP_TOOLS: Record<Group, string[]> = {
-  deals: ['list_deals'],
+  deals: ['list_deals', 'deal_risks'],
   dealChanges: ['move_deal_stage', 'patch_deal', 'close_deal_lost', 'reassign', 'list_users', 'draft_follow_up'],
   leads: [
+    'lead_summary',
+    'call_list',
     'list_leads',
     'my_lead_inbox',
     'set_lead_score',
@@ -73,6 +92,11 @@ export function selectTools(input: { question: string; openType: RefType | null;
   for (const g of (input.openType && OPEN_GROUPS[input.openType]) || []) groups.add(g);
   // get_playbook is never needed: the matching playbook is put into the session block by pickPlaybook.
   const available = input.roleTools.filter((t) => t.name !== 'get_playbook');
+  const direct = DIRECT.find(([, re]) => re.test(input.question))?.[0];
+  if (direct && available.some((t) => t.name === direct) && !/\b(create|add|make|move|convert|reassign|undo|draft|send)\b/i.test(input.question)) {
+    const wanted = new Set([...CORE, direct]);
+    return { tools: available.filter((t) => wanted.has(t.name)), groups: [], fallback: false };
+  }
   if (fromQuestion === 0 && groups.size === 0) return { tools: available, groups: [], fallback: true };
   const wanted = new Set([...CORE, ...[...groups].flatMap((g) => GROUP_TOOLS[g])]);
   return { tools: available.filter((t) => wanted.has(t.name)), groups: [...groups].sort(), fallback: false };
