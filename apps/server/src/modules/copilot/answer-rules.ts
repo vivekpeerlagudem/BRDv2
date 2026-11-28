@@ -172,7 +172,7 @@ export function logLookup(log: LookupLog, name: string, outcome: string, content
 export function needsCantSee(input: { answer: string; question: string; offeredTools: string[]; log: LookupLog }): boolean {
   if (ALREADY_SAID.test(input.answer)) return false;
   const unrecovered = [...input.log.missed.values()].some((recovered) => !recovered);
-  const allSearchesEmpty = input.log.searches > 0 && input.log.emptySearches === input.log.searches && input.log.recordsOpened === 0;
+  const allSearchesEmpty = emptySearchIsAMiss(input.log, input.question);
   const restricted = RESTRICTED_TOPICS.some((t) => !input.offeredTools.includes(t.tool) && t.re.test(input.question));
   return unrecovered || allSearchesEmpty || restricted;
 }
@@ -195,7 +195,7 @@ export function couldntCheckSentence(answer: string, log: LookupLog): string | n
 }
 
 const CLAIMS_NONE =
-  /\b(?:there (?:are|is) (?:no|zero)|no (?:open |new |such |matching )?(?:leads?|deals?|records?|tasks?|proposals?|results?|companies|contacts?|people)\b|(?:you|we) (?:have|don['’]?t have|do not have) (?:no|any|zero) \w+|none (?:found|at the moment|right now|yet)|\b0 (?:leads?|deals?|tasks?|proposals?)\b)/i;
+  /\b(?:there (?:are|is) (?:no|zero)|no (?:open |new |such |matching )?(?:leads?|deals?|records?|tasks?|proposals?|results?|companies|contacts?|people)\b|(?:you|we) (?:have|don['’]?t have|do not have) (?:no|any|zero) \w+|none (?:found|at the moment|right now|yet)|\b0 (?:open |new |stalled |overdue |won |lost )?(?:leads?|deals?|tasks?|proposals?)\b)/i;
 /** Risk / priority labels the model may only use when a tool result carries them. */
 const LABEL_GROUPS: { label: string; inAnswer: RegExp; inResults: RegExp }[] = [
   { label: 'stalled', inAnswer: /\bstalled\b/i, inResults: /stalled/i },
@@ -229,22 +229,29 @@ const ALREADY_SAID_SENTENCE =
   /[^.!?\n]*(?:can['’]?t see|cannot see|can not see|don['’]?t have access|no access|not able to (?:find|see)|unable to (?:find|see)|couldn['’]?t find|could not find|not visible|doesn['’]?t exist|does not exist)[^.!?\n]*[.!?]?/gi;
 /** A question that names one record: quoted text, or a capitalised name after "about / for / of / on / with / owns". */
 const NAMES_RECORD = /"[^"]{2,}"|“[^”]{2,}”|\b(?:about|for|of|on|with|owns?|called|named)\s+(?:the\s+)?[A-Z][\w.&'’-]+/;
+/**
+ * An empty name search is a real miss ("I can't see that record.") only when the question names a record, or when
+ * nothing else in the turn answered: a search the model ran on its own before a list that did answer is not a miss.
+ */
+export function emptySearchIsAMiss(log: LookupLog, question: string): boolean {
+  const allEmpty = log.searches > 0 && log.emptySearches === log.searches && log.recordsOpened === 0;
+  return allEmpty && (NAMES_RECORD.test(question) || log.successes <= log.searches);
+}
 /** The first honesty problem in a draft answer, or null. */
 export function honestyIssue(input: { answer: string; question: string; offeredTools: string[]; log: LookupLog; toolResults: string[] }): HonestyIssue | null {
   const { answer, log } = input;
-  if (CLAIMS_NONE.test(answer) && log.successes === 0)
+  // A name search that found nothing says nothing about how many deals or leads there are ("0 open deals" after
+  // searching for "opn deals" is wrong): only a list or summary lookup can back a "none".
+  const onlySearches = log.successes > 0 && log.successes <= log.searches && log.emptySearches === log.searches && !NAMES_RECORD.test(input.question);
+  if (CLAIMS_NONE.test(answer) && (log.successes === 0 || onlySearches))
     return {
       kind: 'none_without_lookup',
-      note: 'You have not successfully looked anything up in this turn, so you cannot say there are none or no records. Call the right tool now, or say that you could not check.',
+      note: 'You have not successfully looked anything up in this turn (a name search is not a list), so you cannot say there are none or no records. Call the list or summary tool now, or say that you could not check.',
       replacement: "I couldn't check that right now.",
       flag: 'none_without_lookup',
     };
   const unrecoveredMiss = [...log.missed.values()].some((ok) => !ok);
-  // An empty name search justifies "I can't see that" only when the question names a record, or when nothing else in
-  // the turn answered: a search the model ran on its own before a list that did answer is not a miss.
-  const namesRecord = NAMES_RECORD.test(input.question);
-  const otherAnswered = log.successes > log.searches;
-  const emptySearch = log.searches > 0 && log.emptySearches === log.searches && log.recordsOpened === 0 && (namesRecord || !otherAnswered);
+  const emptySearch = emptySearchIsAMiss(log, input.question);
   const restricted = RESTRICTED_TOPICS.some((t) => !input.offeredTools.includes(t.tool) && t.re.test(input.question));
   if (ALREADY_SAID.test(answer) && !unrecoveredMiss && !emptySearch && !restricted)
     return {

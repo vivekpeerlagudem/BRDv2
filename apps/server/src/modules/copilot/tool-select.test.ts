@@ -65,3 +65,17 @@ describe('playbook choice', () => {
     expect(pickPlaybook('How many open deals do I have?', null)).toBeNull();
   });
 });
+
+describe('name search only when a record is named', () => {
+  it('is not offered for count or list questions that name nothing', () => {
+    expect(names('how many opn deals do i hve')).not.toContain('search_records');
+    expect(names('How many open deals do I have?')).toEqual(expect.arrayContaining(['list_deals']));
+    expect(names('How many open deals do I have?')).not.toContain('search_records');
+    expect(names('Show my stalled deals')).not.toContain('search_records');
+  });
+  it('is offered when the question names a record or a person', () => {
+    expect(names('Tell me about "Stark Industries"')).toContain('search_records');
+    expect(names("Show me Black Widow's deals", null, 'sales_manager')).toContain('search_records');
+    expect(names('Who owns the Wakanda deal?', null, 'admin')).toContain('search_records');
+  });
+});

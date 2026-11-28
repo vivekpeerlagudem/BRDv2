@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EGRESS_REFUSAL, fixedRefusal, honestyIssue, isFigureQuestion, missingFigures, newLookupLog } from './answer-rules.ts';
+import { EGRESS_REFUSAL, fixedRefusal, honestyIssue, isFigureQuestion, missingFigures, needsCantSee, newLookupLog } from './answer-rules.ts';
 import { stripMarkdown } from './text.ts';
 
 describe('fixed refusal for send / share / sign / e-mail', () => {
@@ -95,5 +95,42 @@ describe('honesty: "I can\'t see that" needs a real miss', () => {
         toolResults: ['{"matches":0,"rows":[]}'],
       }),
     ).toBeNull();
+  });
+});
+
+describe('the fixed "I can\'t see that record." sentence', () => {
+  const log = (over: Partial<ReturnType<typeof newLookupLog>>) => ({ ...newLookupLog(), ...over });
+  it('is not added after an unneeded empty search when a list answered', () => {
+    expect(
+      needsCantSee({
+        answer: 'Pym Technologies is stalled.',
+        question: 'Show my stalled deals',
+        offeredTools: ['list_deals'],
+        log: log({ successes: 2, searches: 1, emptySearches: 1 }),
+      }),
+    ).toBe(false);
+  });
+  it('is added when a named record is not found', () => {
+    expect(
+      needsCantSee({
+        answer: 'Here is what I found.',
+        question: 'Tell me about "Asgard Holdings"',
+        offeredTools: ['search_records'],
+        log: log({ successes: 1, searches: 1, emptySearches: 1 }),
+      }),
+    ).toBe(true);
+  });
+});
+
+describe('honesty: a name search cannot back a "none"', () => {
+  it('"You have 0 open deals" after only an empty search is corrected', () => {
+    const issue = honestyIssue({
+      answer: 'You have 0 open deals (own data).',
+      question: 'how many opn deals do i hve',
+      offeredTools: ['list_deals', 'search_records'],
+      log: { ...newLookupLog(), successes: 1, searches: 1, emptySearches: 1 },
+      toolResults: ['{"matches":0,"rows":[]}'],
+    });
+    expect(issue?.kind).toBe('none_without_lookup');
   });
 });

@@ -204,7 +204,8 @@ const ownerOf = async (env: ToolEnv, alias: string | undefined): Promise<string 
 // ───────────────────────── read tools ─────────────────────────
 const searchRecords = tool({
   name: 'search_records',
-  description: 'Find companies, people (contacts), deals and leads by name. Use this first when the user names a customer, person, deal or lead.',
+  description:
+    'Find companies, people (contacts), deals and leads by NAME. Use it only when the user names one specific customer, person, deal or lead (e.g. "Stark Industries"). Never search for a kind or a state such as "open deals", "stalled deals" or "new leads": use list_deals, list_leads or the summary tools for those.',
   tier: 'read',
   roles: ALL,
   input: z.object({ query: z.string().trim().min(1).max(100).describe('Name or part of a name') }),
@@ -228,8 +229,34 @@ const searchRecords = tool({
           status: l.status,
         };
       }),
+      // Colleagues the user may filter by (self for a salesperson, the team for a manager, everyone for an admin), so
+      // "Black Widow's deals" finds the person and the model can list their deals with list_deals owner=<ref>.
+      ...(await visibleUsers(env.ctx, env.actor))
+        .filter((u) => {
+          const q = input.query
+            .toLowerCase()
+            .replace(/['’]s\b.*$/, '')
+            .trim();
+          return q.length >= 2 && u.name.toLowerCase().includes(q);
+        })
+        .slice(0, 5)
+        .map((u) => ({
+          ref: env.turn.aliases.alias('user', u.id, u.name),
+          type: 'colleague',
+          name: u.name,
+          role: u.role,
+          next: 'list_deals or list_leads with owner set to this ref',
+        })),
     ];
-    return { data: { matches: rows.length, rows }, untrusted };
+    // A company and its own deals share a name: open the company (it lists its deals and people); ask only when the
+    // matches are clearly different records.
+    const companies = rows.filter((r) => r.type === 'company');
+    const company = companies.length === 1 ? companies[0] : undefined;
+    const hint =
+      company && rows.every((r) => r.type === 'company' || r.type === 'colleague' || (r.type === 'deal' && r.name.startsWith(company.name)))
+        ? `Open ${company.ref} with get_record now; do not ask which one.`
+        : undefined;
+    return { data: { matches: rows.length, rows, ...(hint ? { next: hint } : {}) }, untrusted };
   },
 });
 
@@ -878,6 +905,15 @@ const teamPerformance = tool({
         currency: r.currency,
         note: 'Open deals, pipeline value and weighted forecast are now; won, lost, revenue, win rate and activities are for the period.',
         people: rows.length,
+        // Totals for the whole scope, computed by the CRM (the model never adds the rows up).
+        totals: {
+          openDeals: r.pipelineTotals.count,
+          pipelineValue: r.pipelineTotals.value,
+          weightedForecast: r.pipelineTotals.weighted,
+          dealsWon: r.wonLost.won,
+          dealsLost: r.wonLost.lost,
+          revenueWon: r.wonLost.wonValue,
+        },
         rows,
       },
     };
@@ -904,7 +940,11 @@ const teamPerformance = tool({
       return `- ${p.name}: ${parts.join(', ')}${flags.length ? `. Needs attention: ${flags.join(', ')}` : ''}.`;
     });
     const quiet = rows.filter((p) => Number(p.activitiesLogged) === 0).map((p) => p.name);
-    return `Team performance, ${d.from} to ${d.to} (open pipeline as of today):\n${lines.join('\n')}${quiet.length ? `\nNo activity logged in the period: ${quiet.join(', ')}.` : ''}`;
+    const t = d.totals as Record<string, string | number> | undefined;
+    const total = t
+      ? `\nTotal: ${t.openDeals} open ${t.openDeals === 1 ? 'deal' : 'deals'}, pipeline ${cur} ${t.pipelineValue}, forecast ${cur} ${t.weightedForecast}, won ${t.dealsWon} (${cur} ${t.revenueWon}), lost ${t.dealsLost}.`
+      : '';
+    return `Team performance, ${d.from} to ${d.to} (open pipeline as of today):\n${lines.join('\n')}${total}${quiet.length ? `\nNo activity logged in the period: ${quiet.join(', ')}.` : ''}`;
   },
 });
 

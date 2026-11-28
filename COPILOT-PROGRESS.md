@@ -336,6 +336,19 @@ list_deals carries the lost reason + the closing note as outside text), 566f36d 
 accepted proposal). Grader: "no next step (no open task)" is not a none-claim. Simulator planner: loop correction notes
 are not new questions; routing order; follow-up "which of those is the biggest"; lost-reason line.
 
+DONE 2026-11-28 (step 3): 4b9ae3c demo scores every open lead (storeScore) and fills qualification fields on Sam
+Wilson and Bruce Banner; crm_dev reseeded with AI_PROVIDER=fake (backup .data/backups/crm_dev-20261128-084348.sql):
+scores Carol Danvers 91 A, Bruce Banner 55 B, Sam Wilson 55 B, Peter Quill 15, Thor Odinson 11, Clint Barton 5.
+DONE 2026-11-28 (step 6): weekly reports regenerated on crm_dev with gpt-oss-20b (aiFallback false x3). The Sales Brief
+failed twice on gpt-oss-20b: its first draft failed the brief's own figure checks, and the rewrite call was refused
+with 429 (rate_limited; per-minute or daily budget of that model), so it fell back to template text. Regenerated with
+qwen/qwen3.8-27b (AI_MODEL_MAIN overridden for that one script only; .env.local unchanged): ready, 0 flags, and
+approved as Tony Stark (approveSalesBrief, rowVersion, acknowledgeWarnings).
+Live audit finding fixed (5a4e88c + follow-up): the model ran an unneeded search ("open deals") before list_deals, and
+the empty search made the loop add "I can't see that record." to a correct answer. emptySearchIsAMiss(): an empty
+search counts only when the question names a record or nothing else answered (used by needsCantSee and honestyIssue);
+search_records description now says never to search for a kind or state.
+
 EARLIER, IN PROGRESS (committed as "WIP audit harness"):
 - harness.ts: new grader checks (figures, notContains, forbid, order, notNone, noAction, maxSteps, no
   null/undefined/NaN/[object Object]), follow-up questions (PreparedTask.before), runEval({suite: 'audit'}) with

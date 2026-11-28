@@ -88,6 +88,12 @@ export interface ToolChoice {
   fallback: boolean;
 }
 
+/** Quoted text, a capitalised name after "about / for / of / on / with / owns", or a possessive name ("Black Widow's"). */
+const namesRecord = (raw: string) =>
+  /"[^"]{2,}"|“[^”]{2,}”|\b(?:about|for|of|on|with|owns?|called|named)\s+(?:the\s+)?[A-Z][\w.&'’-]+|[A-Z][\w-]+['’]s\b/.test(raw);
+const COUNT_OR_LIST =
+  /\bhow many\b|\bcount\b|\bnumber of\b|\btotal\b|^(?:show|list|give me)\b|\bmy (?:open |new |stalled |overdue )?(?:deals|leads|tasks|proposals)\b/;
+
 export function selectTools(input: { question: string; openType: RefType | null; roleTools: ToolDef[] }): ToolChoice {
   // Routing reads a normalised copy (typos, contractions); the model always gets the user's own words.
   const question = normalizeQuestion(input.question);
@@ -97,13 +103,16 @@ export function selectTools(input: { question: string; openType: RefType | null;
   for (const g of (input.openType && OPEN_GROUPS[input.openType]) || []) groups.add(g);
   // get_playbook is never needed: the matching playbook is put into the session block by pickPlaybook.
   const available = input.roleTools.filter((t) => t.name !== 'get_playbook');
+  // A count or list question that names no record ("how many open deals", "show my stalled deals") is never answered
+  // by a name search: offering search_records there only invites a search for "open deals" and a wrong "0".
+  const core = !namesRecord(input.question) && COUNT_OR_LIST.test(question) ? CORE.filter((t) => t !== 'search_records') : CORE;
   const direct = DIRECT.find(([, re]) => re.test(question))?.[0];
   if (direct && available.some((t) => t.name === direct) && !/\b(create|add|make|move|convert|reassign|undo|draft|send)\b/i.test(question)) {
-    const wanted = new Set([...CORE, direct]);
+    const wanted = new Set([...core, direct]);
     return { tools: available.filter((t) => wanted.has(t.name)), groups: [], fallback: false };
   }
   if (fromQuestion === 0 && groups.size === 0) return { tools: available, groups: [], fallback: true };
-  const wanted = new Set([...CORE, ...[...groups].flatMap((g) => GROUP_TOOLS[g])]);
+  const wanted = new Set([...core, ...[...groups].flatMap((g) => GROUP_TOOLS[g])]);
   return { tools: available.filter((t) => wanted.has(t.name)), groups: [...groups].sort(), fallback: false };
 }
 
