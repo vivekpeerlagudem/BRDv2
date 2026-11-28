@@ -7,6 +7,7 @@
  * miss costs tokens, never an answer. Tools are always sorted by name, so the same kind of question gets a
  * byte-identical tool list (the cached prefix stays warm per kind).
  */
+import { normalizeQuestion } from '../../platform/question-normalize.ts';
 import type { PlaybookName } from './playbooks.ts';
 import { PLAYBOOKS } from './playbooks.ts';
 import type { RefType, ToolDef } from './tools.ts';
@@ -23,7 +24,9 @@ const DIRECT: [string, RegExp][] = [
   ],
   [
     'lead_summary',
-    /how many (?:new )?leads|leads? (?:do i have|did i get|came in|today|this week|this month|in total)|total leads|lead (?:count|numbers|summary)|new leads/i,
+    // ... and "which leads are waiting to be accepted": lead_summary lists them for the user's whole scope (a manager's
+    // team), my_lead_inbox only the user's own.
+    /how many (?:new )?leads|leads? (?:do i have|did i get|came in|today|this week|this month|in total)|total leads|lead (?:count|numbers|summary)|new leads|waiting (?:to be |for )?accept|not (?:yet )?accepted/i,
   ],
   [
     'deal_risks',
@@ -86,14 +89,16 @@ export interface ToolChoice {
 }
 
 export function selectTools(input: { question: string; openType: RefType | null; roleTools: ToolDef[] }): ToolChoice {
+  // Routing reads a normalised copy (typos, contractions); the model always gets the user's own words.
+  const question = normalizeQuestion(input.question);
   const groups = new Set<Group>();
-  for (const [g, re] of KEYWORDS) if (re.test(input.question)) groups.add(g);
+  for (const [g, re] of KEYWORDS) if (re.test(question)) groups.add(g);
   const fromQuestion = groups.size;
   for (const g of (input.openType && OPEN_GROUPS[input.openType]) || []) groups.add(g);
   // get_playbook is never needed: the matching playbook is put into the session block by pickPlaybook.
   const available = input.roleTools.filter((t) => t.name !== 'get_playbook');
-  const direct = DIRECT.find(([, re]) => re.test(input.question))?.[0];
-  if (direct && available.some((t) => t.name === direct) && !/\b(create|add|make|move|convert|reassign|undo|draft|send)\b/i.test(input.question)) {
+  const direct = DIRECT.find(([, re]) => re.test(question))?.[0];
+  if (direct && available.some((t) => t.name === direct) && !/\b(create|add|make|move|convert|reassign|undo|draft|send)\b/i.test(question)) {
     const wanted = new Set([...CORE, direct]);
     return { tools: available.filter((t) => wanted.has(t.name)), groups: [], fallback: false };
   }
@@ -121,7 +126,8 @@ const PLAYBOOK_RULES: [PlaybookName, RegExp][] = [
 const ACTION = /\b(create|add|make|set up|score|save|note|log|accept|qualify|disqualify|convert|move|change|update|push|reassign|assign|mark)\b/i;
 
 /** The one playbook whose steps go into the session block (an action request gets the "take-action" examples). */
-export function pickPlaybook(question: string, openType: RefType | null): { name: PlaybookName; text: string } | null {
+export function pickPlaybook(raw: string, openType: RefType | null): { name: PlaybookName; text: string } | null {
+  const question = normalizeQuestion(raw);
   for (const [name, re] of PLAYBOOK_RULES) {
     // "Create follow-ups for my stalled deals" is an action: it gets the take-action examples below.
     if (name === 'stalled-deals' && ACTION.test(question)) continue;

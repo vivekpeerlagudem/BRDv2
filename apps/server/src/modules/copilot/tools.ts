@@ -404,8 +404,20 @@ const listDeals = tool({
     });
     const filtered = input.flag ? page.items.filter((d) => (d.flags as string[]).includes(input.flag as string)) : page.items;
     const items = filtered.slice(0, limit);
+    // Lost deals: the lost reason (a fixed list, trusted) and the note typed in when closing (outside text: often the
+    // buyer's own words, so it is passed only inside an untrusted block). Only for deals already listed (scoped).
+    const lostIds = items.filter((d) => d.status === 'lost').map((d) => d.id);
+    const lost = lostIds.length
+      ? await env.ctx.db
+          .select({ id: schema.deal.id, reason: schema.lostReason.name, note: schema.deal.lostReasonNote })
+          .from(schema.deal)
+          .leftJoin(schema.lostReason, eq(schema.lostReason.id, schema.deal.lostReasonId))
+          .where(inArray(schema.deal.id, lostIds))
+      : [];
     const rows = items.map((d) => {
       const name = field(env, d.name, untrusted, 'deal name') ?? '(no name)';
+      const why = lost.find((l) => l.id === d.id);
+      if (why?.note) outside(env, why.note, untrusted, `lost reason note (${name})`);
       return {
         ref: env.turn.aliases.alias('deal', d.id, name),
         name,
@@ -418,6 +430,7 @@ const listDeals = tool({
         owner: d.ownerName,
         lastActivity: day(d.lastActivityAt),
         flags: d.flags,
+        ...(why ? { lostReason: why.reason ?? null } : {}),
       };
     });
     return {
