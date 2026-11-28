@@ -45,3 +45,15 @@ describe('facts fallback (AI failed after tools returned data)', () => {
     expect(factsFromToolResults([])).toBeNull();
   });
 });
+
+describe('facts fallback: people and ids', () => {
+  it('writes a contact by first and last name and never shows an internal id', () => {
+    const deal = {
+      deal: { name: 'Stark Industries – ERP integration' },
+      contacts: [{ id: '01a2217a-ec11-7437-bf37-39b4639485f9', firstName: 'Pepper', lastName: 'Potts', jobTitle: 'COO' }],
+    };
+    const text = factsFromToolResults([{ name: 'get_record', content: JSON.stringify(deal) }]) as string;
+    expect(text).toContain('- Pepper Potts — job title COO');
+    expect(text).not.toMatch(/01a2217a|\bid\b/);
+  });
+});

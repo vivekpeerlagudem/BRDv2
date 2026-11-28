@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { AnthropicAiProvider, type AnthropicMessagesClient } from './anthropic.ts';
 import { MockAiProvider } from './mock-ai.ts';
-import { type FetchLike, OpenAiCompatibleProvider, parseResetMs, simplifySchema, toWireMessages } from './openai-compatible.ts';
+import { type FetchLike, OpenAiCompatibleProvider, parseResetMs, simplifySchema, splitJsonObjects, toWireMessages } from './openai-compatible.ts';
 import type { AiConverseRequest, AiMessage } from './ports.ts';
 
 const KEY = 'test-key-not-real-0123456789';
@@ -118,6 +118,30 @@ describe('OpenAI-compatible driver', () => {
     expect(result.content[0]).toMatchObject({ type: 'tool_call', name: 'list_deals', input: { status: 'open' } });
     expect((result.content[0] as { id: string }).id).toMatch(/^call_/); // the provider sent no id
     expect(result).toMatchObject({ model: 'test-model-001', inputTokens: 20, cacheReadTokens: 100, outputTokens: 9, providerRequestId: 'req_1' });
+  });
+
+  it('splits parallel calls that the provider merged into one arguments string (Gemini)', async () => {
+    const fetchFake: FetchLike = async () =>
+      sseBody([
+        {
+          model: 'm',
+          choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_g', function: { name: 'get_timeline', arguments: '{"ref":"C1"}{"ref":"D1"}' } }] } }],
+        },
+        { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+        { choices: [], usage: { prompt_tokens: 5, completion_tokens: 5 } },
+      ]);
+    const provider = new OpenAiCompatibleProvider({ baseUrl: 'https://llm.example/v1', apiKey: KEY, fetch: fetchFake });
+    const result = await provider.converse(request({ onTextDelta: () => {} }));
+    expect(result.content).toEqual([
+      { type: 'tool_call', id: 'call_g_1', name: 'get_timeline', input: { ref: 'C1' } },
+      { type: 'tool_call', id: 'call_g_2', name: 'get_timeline', input: { ref: 'D1' } },
+    ]);
+  });
+  it('splits only real runs of objects: braces and quotes inside strings are kept', () => {
+    expect(splitJsonObjects('{"q":"a}{b"}')).toBeNull();
+    expect(splitJsonObjects('{"q":"say \\"hi\\" {x}"}{"q":"two"}')).toEqual(['{"q":"say \\"hi\\" {x}"}', '{"q":"two"}']);
+    expect(splitJsonObjects('{"a":1} junk {"b":2}')).toBeNull();
+    expect(splitJsonObjects('{"a":1}')).toBeNull();
   });
 
   it('streams text deltas and assembles tool-call fragments by index', async () => {

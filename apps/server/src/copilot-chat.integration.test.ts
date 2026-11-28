@@ -255,6 +255,16 @@ describe.skipIf(!hasTestDb())('Copilot chat, read-only (PostgreSQL integration)'
     expect(r.done.tainted).toBe(true);
   });
 
+  it('a reply cut off by the output limit is asked for again, shorter, once', async () => {
+    kit.ai.enqueueConverse(
+      { text: 'Stark Industries is a manufacturing company in the', stopReason: 'max_tokens' },
+      { text: 'Stark Industries is a manufacturing company.' },
+    );
+    const r = await ask('spidey', 'What kind of company is Stark?');
+    expect(r.done.answer).toBe('Stark Industries is a manufacturing company.');
+    expect(JSON.stringify(kit.ai.converseCalls.at(-1)?.messages)).toContain('Your answer was cut off');
+  });
+
   it('stops at 8 model steps and 12 tool calls', async () => {
     kit.ai.enqueueConverse(...Array.from({ length: 9 }, () => ({ toolCalls: [{ name: 'list_users', input: {} }] })));
     const steps = await ask('spidey', 'loop forever');

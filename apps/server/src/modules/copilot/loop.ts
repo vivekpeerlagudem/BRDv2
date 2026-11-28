@@ -334,6 +334,7 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
   let completed = false;
   let busyRetries = 0;
   let honestyRetried = false;
+  let truncatedRetried = false;
 
   while (true) {
     if (steps >= CAPS.maxSteps || performance.now() > deadline || totals.inputTokens > CAPS.maxInputTokens || (cost ?? 0) > CAPS.maxCostMicroUsd) {
@@ -536,6 +537,18 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
     }
 
     // ── a final answer: plain text, then the grounding check ──
+    // A reply that ran out of output tokens stops mid-sentence: ask once for the whole answer, shorter.
+    if (result.stopReason === 'max_tokens' && !truncatedRetried && steps < CAPS.maxSteps) {
+      truncatedRetried = true;
+      emit({ event: 'reset', data: {} });
+      const note: AiMessage = {
+        role: 'user',
+        content: [{ type: 'text', text: 'Your answer was cut off. Give the complete answer again, shorter: the key facts only.' }],
+      };
+      messages.push(note);
+      newMessages.push(note);
+      continue;
+    }
     const linkFree = cleanAnswer(text);
     // Plain text only: markdown marks (bold, headings, code, tables) are stripped before the answer is shown.
     const plain = formatMoney(stripMarkdown(linkFree.text), settings.currency);

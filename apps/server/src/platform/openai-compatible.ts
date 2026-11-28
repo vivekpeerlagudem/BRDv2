@@ -102,6 +102,48 @@ const STOP: Record<string, AiStopReason> = {
   content_filter: 'refusal',
 };
 
+const BACKSLASH = String.fromCharCode(92);
+/**
+ * Several JSON objects run together ('{"ref":"C1"}{"ref":"D1"}'): some OpenAI-compatible endpoints (Gemini's) merge
+ * parallel calls to the same tool into one arguments string. Returns the objects' texts, or null when it is not that.
+ */
+export function splitJsonObjects(raw: string): string[] | null {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i] as string;
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === BACKSLASH) escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{') {
+      if (depth === 0) start = i;
+      depth++;
+    } else if (ch === '}') {
+      depth--;
+      if (depth < 0) return null;
+      if (depth === 0) parts.push(raw.slice(start, i + 1));
+    } else if (depth === 0 && ch.trim()) return null;
+  }
+  if (depth !== 0 || parts.length < 2) return null;
+  return parts.every((p) => {
+    try {
+      const v = JSON.parse(p);
+      return v && typeof v === 'object' && !Array.isArray(v);
+    } catch {
+      return false;
+    }
+  })
+    ? parts
+    : null;
+}
+
 function parseArgs(raw: string): Record<string, unknown> {
   if (!raw.trim()) return {};
   try {
@@ -469,12 +511,17 @@ export class OpenAiCompatibleProvider implements AiProvider {
     if (text) content.push({ type: 'text', text });
     for (const [, c] of [...calls.entries()].sort((a, b) => a[0] - b[0])) {
       if (!c.name) continue;
-      content.push({
-        type: 'tool_call',
-        id: c.id || `call_${randomUUID().slice(0, 12)}`,
-        name: c.name,
-        input: parseArgs(c.args),
-        ...(Object.keys(c.meta).length ? { meta: c.meta } : {}),
+      const id = c.id || `call_${randomUUID().slice(0, 12)}`;
+      // Merged parallel calls ('{...}{...}') become one call each, so none is rejected as unreadable.
+      const merged = splitJsonObjects(c.args);
+      (merged ?? [c.args]).forEach((args, k) => {
+        content.push({
+          type: 'tool_call',
+          id: merged ? `${id}_${k + 1}` : id,
+          name: c.name,
+          input: parseArgs(args),
+          ...(Object.keys(c.meta).length ? { meta: c.meta } : {}),
+        });
       });
     }
     const hasCalls = content.some((b) => b.type === 'tool_call');

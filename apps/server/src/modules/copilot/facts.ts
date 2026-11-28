@@ -17,11 +17,16 @@ const label = (k: string) =>
     .replace(/_/g, ' ')
     .toLowerCase();
 
+/** Internal ids are never shown to a person: an "id"/"...Id" key or a bare UUID value. */
+const isId = (k: string, v: unknown) =>
+  k === 'id' || /Id$/.test(k) || (typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v));
 function rowLine(row: Json): string {
-  const name = row.name ?? row.title ?? row.label ?? '';
+  // People come as first and last name (contacts in a deal's facts), not as "name".
+  const person = [row.firstName, row.lastName].filter(Boolean).join(' ');
+  const name = row.name ?? row.title ?? row.label ?? person;
   const ref = typeof row.ref === 'string' ? ` [${row.ref}]` : '';
   const rest = Object.entries(row)
-    .filter(([k, v]) => !['name', 'title', 'label', 'ref', 'type'].includes(k) && scalar(v) && v !== null && v !== '')
+    .filter(([k, v]) => !['name', 'title', 'label', 'ref', 'type', 'firstName', 'lastName'].includes(k) && !isId(k, v) && scalar(v) && v !== null && v !== '')
     .slice(0, 6)
     .map(([k, v]) => `${label(k)} ${v}`)
     .join(', ');

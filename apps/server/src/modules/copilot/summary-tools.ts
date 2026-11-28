@@ -174,7 +174,8 @@ const callList = tool({
   async run(env, input) {
     const { ctx, actor, turn } = env;
     const now = ctx.now();
-    const limit = input.limit ?? 10;
+    // At least the top 3: "who first" needs the runners-up too (a model often asks for limit 1).
+    const limit = Math.max(3, input.limit ?? 10);
     const waiting = (await assignmentsWaiting(ctx, actor)).filter((a) => a.recordType === 'lead');
     const waitingIds = new Set(waiting.map((a) => a.recordId));
     // Salespeople: their own leads. Managers and admins: their own leads when they have any, else the whole scope.

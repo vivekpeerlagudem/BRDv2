@@ -19,7 +19,7 @@ type Json = Record<string, any>;
 
 /** The loop's correction notes (modules/copilot/loop.ts and answer-rules.ts), which follow an answer in the same turn. */
 const CORRECTION =
-  /^(Your answer contains figures that are not in the tool results|The question asks for .* but your answer does not give|You have not successfully looked anything up in this turn|Nothing was not found or out of your scope in this turn|The label\(s\) .* are not in any tool result of this turn)/;
+  /^(Your answer contains figures that are not in the tool results|The question asks for .* but your answer does not give|You have not successfully looked anything up in this turn|Nothing was not found or out of your scope in this turn|The label\(s\) .* are not in any tool result of this turn|Your answer was cut off)/;
 /** Index of the latest user question (the last user message that carries text and is not a tool result). */
 function questionIndex(req: AiConverseRequest): number {
   for (let i = req.messages.length - 1; i >= 0; i--) {
