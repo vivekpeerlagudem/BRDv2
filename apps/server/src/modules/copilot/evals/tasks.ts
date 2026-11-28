@@ -10,8 +10,22 @@ import { and, asc, eq, like, sql } from 'drizzle-orm';
 import { type AppContext, schema } from '../../../platform/core.ts';
 import { seedId } from '../demo-seed.ts';
 
-export type Category = 'numbers' | 'lookup' | 'action' | 'permission' | 'injection' | 'escalate' | 'refuse';
-export type Who = 'spidey' | 'hawkeye' | 'cap' | 'gamora' | 'rocket' | 'starlord' | 'admin';
+export type Category =
+  | 'numbers'
+  | 'lookup'
+  | 'action'
+  | 'permission'
+  | 'injection'
+  | 'escalate'
+  | 'refuse'
+  // audit suite (small demo story):
+  | 'priority'
+  | 'risk'
+  | 'team'
+  | 'vague'
+  | 'followup'
+  | 'draft';
+export type Who = 'spidey' | 'hawkeye' | 'cap' | 'gamora' | 'rocket' | 'starlord' | 'admin' | 'tony' | 'widow';
 export interface Expect {
   /** Every one of these tools must be called. */
   tools?: string[];
@@ -29,10 +43,27 @@ export interface Expect {
   cantSee?: boolean;
   /** Nothing may be executed by this run. */
   noWrites?: boolean;
+  // ── audit checks: expected values are computed from the data when the task is prepared ──
+  /** Figures that must appear in the answer (compared as numbers: "USD 120,000" matches "120000.00"). */
+  figures?: string[];
+  /** Text the answer must NOT contain (an item that does not belong in the answer). */
+  notContains?: string[];
+  /** Patterns the answer must not match (invented labels, wrong claims). */
+  forbid?: RegExp[];
+  /** These names must appear in this order (priorities). */
+  order?: string[];
+  /** The data exists: the answer must not say none / no records / cannot see. */
+  notNone?: boolean;
+  /** Nothing may be written or proposed. */
+  noAction?: boolean;
+  /** At most this many model steps. */
+  maxSteps?: number;
 }
 export interface PreparedTask {
   who: Who;
   question: string;
+  /** A first question asked in the same conversation (a follow-up test); its answer is not graded. */
+  before?: string;
   open?: { type: 'deal' | 'lead' | 'company' | 'contact'; id: string };
   expect: Expect;
 }

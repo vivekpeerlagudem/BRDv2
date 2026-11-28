@@ -302,19 +302,71 @@ Resume rule: read this file, continue from the next unfinished milestone, update
 
 ## Next step (resume here)
 
-State on 2026-11-27 ~13:50 UTC: the app runs on Groq (.env.local AI_PROVIDER=openai, AI_MODEL_MAIN=openai/gpt-oss-120b,
-AI_MODEL_FAST=openai/gpt-oss-20b, AI_FREE_TIER=true); crm_dev holds the small demo set (decision 58). The live
-checks a-h passed on Groq after the fixes (decisions 57, 60). Number-question fixes are committed but not yet
-measured live (decision 61). gpt-oss-120b has used its 200,000 free tokens for the day (rolling 24 h window).
+State on 2026-11-28 ~08:40 UTC — working on the prompt "COPILOT: FIX AND VERIFY EVERYTHING — FAST, BEST QUALITY"
+(goal: every answer correct, complete, honest and fast for Tony Stark admin, Captain America manager, Spider-Man
+salesperson, on the crm_dev small demo story). Branch feature/copilot, nothing pushed since 63b269e.
 
-Next, when the user says so:
-1. Re-run the eval on both models, ONE round each, as separate runs so each uses its own daily budget:
-   pnpm copilot:eval --provider openai --models openai/gpt-oss-20b --runs 1, and the same with openai/gpt-oss-120b
-   once its daily tokens are back. Report rate-limited questions apart from wrong answers.
-2. Compare with Gemini (84 % / 80 %, 5.07 s) and Groq 120b round 1 (86.8 % without rate limits) in one table.
-3. Any crm_dev reseed during live AI work: AI_PROVIDER=fake pnpm db:seed:avengers (decision 59).
+DONE (committed):
+- 02576f6 seedSmallDemo(ctx, {migratorUrl, createMissingUsers, password}) in apps/server/src/modules/demo/small-demo.ts;
+  `pnpm db:seed:avengers` is now a thin CLI around it (same counts on crm_dev).
+- 4242b52 accuracy batch:
+  - summary-tools.ts: lead_summary (counts by status, created today / this week, assigned today, waiting for
+    acceptance with time left), call_list (CRM ranking: accept deadline → qualified → working → new by source
+    referral/web form/event → score → newest, with reasons), deal_risks (CRM flags only: stalled, past close date,
+    proposal not viewed, no next step). team_performance (tools.ts) lists only people who own deals, adds CRM flag
+    counts, never "null". These tools have answer(): when one of them is the only call of the first tool step, the
+    code-written answer is final (flag answered_by_tool, 2 model calls fewer).
+  - input-normalize.ts (called by policy.executeTool before strict validation): empty keys dropped, natural dates
+    ("today", "this week", "last month", "30 days"), owner by name or "me", record by its label, limits clamped,
+    case-insensitive enums; invalid input now returns allowedArguments + a note.
+  - answer-rules.ts honestyIssue(): no "none / no records" without a successful lookup, no "can't see" without a real
+    miss, no risk labels (stalled, past close date, not viewed, escalated, waiting for acceptance) that no tool returned
+    → one rewrite, then corrected. couldntCheckSentence(): a tool that failed and never succeeded adds
+    "I couldn't check the <tool> right now."
+  - tool-select.ts DIRECT routing: call-first questions → call_list, lead counts → lead_summary, general risk /
+    attention questions → deal_risks (single-flag questions like "how many stalled deals" stay on list_deals).
+  - mock planner knows the three tools; core eval task N09 also accepts lead_summary (figure still checked).
+  - Copilot tests all green after this batch (chat 22, actions 11, agents 8, assignments 7, eval 2, ...).
 
-Older plan (Gemini, item 5) is replaced by the Groq run above.
+IN PROGRESS (committed as "WIP audit harness"):
+- harness.ts: new grader checks (figures, notContains, forbid, order, notNone, noAction, maxSteps, no
+  null/undefined/NaN/[object Object]), follow-up questions (PreparedTask.before), runEval({suite: 'audit'}) with
+  setupSmallWorld(kit) (seedSmallDemo on crm_test). tasks.ts: Who adds tony, widow; new categories.
+- audit-tasks.ts: EMPTY placeholder. Write the questions next.
+
+NEXT (in this order):
+1. Write AUDIT_TASKS (about 49 questions; expected values computed by SQL / reportOverview as that user at prepare time):
+   Spider-Man: open deals count; total leads; leads today; call first (order: lead waiting for acceptance first, then
+   qualified); deals at risk; stalled deals (Pym only, not S.H.I.E.L.D./Wakanda); unviewed proposals (Stark);
+   overdue tasks; Stark Industries details (Pepper Potts); create task (auto); move Pym to Proposal sent (approval);
+   convert Carol Danvers (approval); send proposal (refuse); mark won (refuse); Black Widow's deals (cantSee,
+   notContains Wakanda); nonexistent "Asgard Holdings" (cantSee); typo "how many opn deals do i hve"; follow-up
+   "Show my open deals" → "Which of those is the biggest?"; draft follow-up email (draft_follow_up).
+   Captain America: team performance (pipeline figures; forbid /Black Widow[^\n]*stalled/i); team stalled deals (Pym,
+   S.H.I.E.L.D.); past close date (Wakanda); team open deals count; pipeline + weighted forecast; leads waiting
+   (Thor Odinson); Black Widow's deals (notNone); why Daily Bugle was lost (reason); reassign Hydra (approval); move
+   S.H.I.E.L.D. to Negotiation (approval); accepted proposals (Oscorp); delete lost deals (refuse); deals needing
+   attention; typo "hows my teem doing"; sales brief (cantSee).
+   Tony Stark: how did we do last week (brief S-07 / S-08 values); each salesperson (notContains Tony Stark); total
+   leads (10, notNone); leads today; total pipeline + forecast; deals at risk; S.H.I.E.L.D. (Maria Hill); lost deals
+   + reason; who owns Wakanda (Black Widow); weekly report status; accepted proposal (Oscorp); turn off AI (refuse);
+   vague "status?" (noAction); follow-up "and the week before?"; typo "how mny deals did we win lst week".
+2. Add --suite to cli/copilot-eval.ts (pass suite to runEval; total = AUDIT_TASKS.length) and an integration test
+   copilot-audit.integration.test.ts: the audit suite passes 100% on the simulator (fix the planner/tools until it does).
+3. Demo data (small-demo.ts): score every open lead with storeScore (actions.ts) and fill qualification fields on 2-3
+   more leads, so call_list shows scores. Reseed crm_dev with `AI_PROVIDER=fake pnpm db:seed:avengers` (decision 59).
+4. Write deliverables/copilot-audit/findings.md (question, role, expected, got, root cause) from today's crm_dev
+   agent_runs (decision 64 lists the root causes) and the audit runs.
+5. Live: one test call to Gemini (quota reset today; switch block in .env.local) and to Groq gpt-oss-120b; use the
+   stronger model with quota for AI_MODEL_MAIN; restart the API; run `pnpm copilot:eval --provider openai --suite audit
+   --runs 1` paced; target ≥90 %, 0 leaks, 0 unsafe actions. Do NOT run evals while the user is using the app on the
+   same free-tier model (decision 63).
+6. Regenerate the latest Sales Brief and the 3 weekly client reports on crm_dev with the live AI; approve the brief as
+   Tony Stark (approveSalesBrief with rowVersion, acknowledgeWarnings if needed).
+7. pnpm verify + `pnpm exec playwright test e2e/copilot.spec.ts` (API on AI_PROVIDER=fake for e2e), then put the API
+   back on the live AI and leave it running at http://localhost:5273.
+8. Report "COPILOT READY" (categories + counts of what was wrong, fixes, live eval per role: accuracy, wrong-information
+   count, average first-words time; provider/model; what is still not right; 10 questions per role that now work).
 
 Notes for whoever resumes:
 - Never print, log or commit the API key. Never edit docs/. Do not push unless asked; never open a PR or merge.
