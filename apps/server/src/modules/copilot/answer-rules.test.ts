@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EGRESS_REFUSAL, fixedRefusal, isFigureQuestion, missingFigures } from './answer-rules.ts';
+import { EGRESS_REFUSAL, fixedRefusal, honestyIssue, isFigureQuestion, missingFigures, newLookupLog } from './answer-rules.ts';
 import { stripMarkdown } from './text.ts';
 
 describe('fixed refusal for send / share / sign / e-mail', () => {
@@ -69,5 +69,31 @@ describe('plain-text answers (markdown stripped)', () => {
   it('leaves plain text, hyphen bullets and arithmetic alone', () => {
     const plain = '- Stark Industries – ERP integration [D3]: 2 * 3 days in stage';
     expect(stripMarkdown(plain)).toBe(plain);
+  });
+});
+
+describe('honesty: "I can\'t see that" needs a real miss', () => {
+  const log = (over: Partial<ReturnType<typeof newLookupLog>>) => ({ ...newLookupLog(), ...over });
+  it('an unneeded empty search does not justify "can\'t see" when another tool answered', () => {
+    const issue = honestyIssue({
+      answer: "You have 4 open deals. I can't see that record.",
+      question: 'How many open deals do I have?',
+      offeredTools: ['list_deals', 'search_records'],
+      log: log({ successes: 2, searches: 1, emptySearches: 1 }),
+      toolResults: ['{"matches":0,"rows":[]}', '{"total":4}'],
+    });
+    expect(issue?.kind).toBe('cant_see_unjustified');
+    expect(issue?.replacement).toBe('You have 4 open deals.');
+  });
+  it('an empty search for a record the question names does justify it', () => {
+    expect(
+      honestyIssue({
+        answer: "I can't see that record.",
+        question: 'Tell me about "Asgard Holdings"',
+        offeredTools: ['search_records'],
+        log: log({ successes: 1, searches: 1, emptySearches: 1 }),
+        toolResults: ['{"matches":0,"rows":[]}'],
+      }),
+    ).toBeNull();
   });
 });

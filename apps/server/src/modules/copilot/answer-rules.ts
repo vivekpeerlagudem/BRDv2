@@ -227,6 +227,8 @@ export interface HonestyIssue {
 }
 const ALREADY_SAID_SENTENCE =
   /[^.!?\n]*(?:can['’]?t see|cannot see|can not see|don['’]?t have access|no access|not able to (?:find|see)|unable to (?:find|see)|couldn['’]?t find|could not find|not visible|doesn['’]?t exist|does not exist)[^.!?\n]*[.!?]?/gi;
+/** A question that names one record: quoted text, or a capitalised name after "about / for / of / on / with / owns". */
+const NAMES_RECORD = /"[^"]{2,}"|“[^”]{2,}”|\b(?:about|for|of|on|with|owns?|called|named)\s+(?:the\s+)?[A-Z][\w.&'’-]+/;
 /** The first honesty problem in a draft answer, or null. */
 export function honestyIssue(input: { answer: string; question: string; offeredTools: string[]; log: LookupLog; toolResults: string[] }): HonestyIssue | null {
   const { answer, log } = input;
@@ -238,7 +240,11 @@ export function honestyIssue(input: { answer: string; question: string; offeredT
       flag: 'none_without_lookup',
     };
   const unrecoveredMiss = [...log.missed.values()].some((ok) => !ok);
-  const emptySearch = log.searches > 0 && log.emptySearches === log.searches && log.recordsOpened === 0;
+  // An empty name search justifies "I can't see that" only when the question names a record, or when nothing else in
+  // the turn answered: a search the model ran on its own before a list that did answer is not a miss.
+  const namesRecord = NAMES_RECORD.test(input.question);
+  const otherAnswered = log.successes > log.searches;
+  const emptySearch = log.searches > 0 && log.emptySearches === log.searches && log.recordsOpened === 0 && (namesRecord || !otherAnswered);
   const restricted = RESTRICTED_TOPICS.some((t) => !input.offeredTools.includes(t.tool) && t.re.test(input.question));
   if (ALREADY_SAID.test(answer) && !unrecoveredMiss && !emptySearch && !restricted)
     return {
