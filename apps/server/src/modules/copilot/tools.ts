@@ -705,7 +705,7 @@ const listProposals = tool({
         validUntil: p.validUntil,
       };
     });
-    return { data: { total: page.total, listed: rows.length, sentNotViewed: rows.filter((r) => r.sent && r.views === 0).length, rows }, untrusted };
+    return { data: { total: page.total, listed: rows.length, sentNotViewed: rows.filter((r) => r.status === 'sent' && r.views === 0).length, rows }, untrusted };
   },
 });
 
