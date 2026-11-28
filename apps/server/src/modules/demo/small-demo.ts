@@ -17,6 +17,7 @@ import { weeklyReportRun } from '../../db/schema-weekly-reports.ts';
 import { type AppContext, buildUserActor, schema, type Uow, type UserActor } from '../../platform/core.ts';
 import { addTeamMember, createTeam, renameTeam } from '../admin.ts';
 import { updateSettings as updateAiSettings } from '../ai.ts';
+import { storeScore } from '../copilot/actions.ts';
 import {
   addDealContact,
   assignLead,
@@ -492,6 +493,26 @@ export async function seedSmallDemo(ctx: AppContext, opts: { migratorUrl: string
         budgetBand: '100k_250k',
         timeline: '0_3_months',
       });
+    // Two more leads with some qualification fields, so scores differ in the call list.
+    if (leadIds['Sam Wilson'])
+      await updateLead(ctx, spideyA, leadIds['Sam Wilson'], {
+        industry: 'distribution_wholesale',
+        companySizeBand: '51-200',
+        timeline: '3_6_months',
+        budgetBand: '25k_100k',
+      });
+    if (leadIds['Bruce Banner'])
+      await updateLead(ctx, spideyA, leadIds['Bruce Banner'], { industry: 'manufacturing', currentPlatform: 'sage', serviceInterest: ['upgrade_migration'] });
+    // Every open lead gets its deterministic score (the same rules the Copilot uses), so "who should I call first"
+    // shows real scores. Done as the lead's owner; the reason says where it came from.
+    const openLeads = await ctx.db
+      .select({ id: schema.lead.id, ownerId: schema.lead.ownerId })
+      .from(schema.lead)
+      .where(inArray(schema.lead.status, ['new', 'working', 'qualified']));
+    for (const l of openLeads) {
+      const owner = await buildUserActor(ctx.db, l.ownerId);
+      if (owner) await storeScore(ctx, owner, { type: 'lead', id: l.id }, { tags: [], reason: 'Scored with the CRM lead-scoring rules.', runId: null });
+    }
     // A new lead handed to Spider-Man: the job runner opens its assignment with the accept timer.
     if (leadIds['Thor Odinson']) {
       await assignLead(ctx, tonyA, leadIds['Thor Odinson'], spidey.userId);
