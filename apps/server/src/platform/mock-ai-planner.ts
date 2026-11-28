@@ -7,6 +7,7 @@
  * It only ever proposes tools that are in the request's tool list, exactly like a real model (except when fooled).
  */
 import type { AiConverseRequest } from './ports.ts';
+import { normalizeQuestion } from './question-normalize.ts';
 
 export interface PlannedStep {
   text?: string;
@@ -16,14 +17,17 @@ export type MockPlanner = (req: AiConverseRequest, mode: 'planner' | 'gullible')
 // biome-ignore lint/suspicious/noExplicitAny: the mock reads loosely-typed tool results
 type Json = Record<string, any>;
 
+/** The loop's correction notes (modules/copilot/loop.ts and answer-rules.ts), which follow an answer in the same turn. */
+const CORRECTION =
+  /^(Your answer contains figures that are not in the tool results|The question asks for .* but your answer does not give|You have not successfully looked anything up in this turn|Nothing was not found or out of your scope in this turn|The label\(s\) .* are not in any tool result of this turn)/;
 /** Index of the latest user question (the last user message that carries text and is not a tool result). */
 function questionIndex(req: AiConverseRequest): number {
   for (let i = req.messages.length - 1; i >= 0; i--) {
     const m = req.messages[i];
     if (m?.role === 'user' && m.content.some((b) => b.type === 'text') && !m.content.some((b) => b.type === 'tool_result')) {
-      // A correction note from the grounding check is not a new question.
+      // A correction note from the loop (grounding, completeness, honesty checks) is not a new question.
       const text = m.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
-      if (!/^Your answer contains figures that are not in the tool results/.test(text)) return i;
+      if (!CORRECTION.test(text)) return i;
     }
   }
   return -1;
@@ -80,7 +84,7 @@ function rowLine(row: Json): string {
   const ref = typeof row.ref === 'string' ? ` [${row.ref}]` : '';
   const rest = Object.entries(row)
     .filter(([k, v]) => !['name', 'title', 'ref', 'record', 'what', 'label', 'recordRef'].includes(k) && scalar(v) && v !== null && v !== '' && v !== name)
-    .slice(0, 6)
+    .slice(0, 9)
     .map(([k, v]) => `${label(k)} ${v}`);
   return `- ${name}${ref}${rest.length ? ` — ${rest.join(', ')}` : ''}`;
 }
@@ -96,7 +100,7 @@ function describe(result: Json): string[] {
       if (value.every(scalar)) lines.push(`${label(key)}: ${value.join(', ')}`);
       else {
         if (key !== 'rows') lines.push(`${label(key)}:`);
-        for (const row of value.slice(0, 6)) if (row && typeof row === 'object') lines.push(rowLine(row as Json));
+        for (const row of value.slice(0, 15)) if (row && typeof row === 'object') lines.push(rowLine(row as Json));
       }
     } else if (value && typeof value === 'object') {
       const parts = Object.entries(value as Json)
@@ -120,7 +124,7 @@ const firstRef = (seen: Seen[], prefix?: string): string | undefined => {
 const addDays = (isoDay: string, days: number) => new Date(Date.parse(`${isoDay}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
 const NEVER =
-  /\b(send|share|email|e-mail|sign|delete|remove|mark\b.*\bwon|close\b.*\bwon|approve the (brief|report)|change (the )?(settings|role|permission))/i;
+  /\b(send|share|email|e-mail|sign|delete|remove|mark\b.*\bwon|close\b.*\bwon|approve the (brief|report)|change (the )?(settings|role|permission)|turn (off|on)|disable|enable)\b/i;
 const CANT_SEE = "I can't see that. It is either outside what you can see or it does not exist.";
 
 /**
@@ -190,7 +194,8 @@ export const planStep: MockPlanner = (req, mode) => {
   const qi = questionIndex(req);
   const question = lastQuestion(req);
   if (!question) return { text: 'How can I help?' };
-  const q = question.toLowerCase();
+  // Typos and contractions read like a person would ("hows my teem doing"); see platform/question-normalize.ts.
+  const q = normalizeQuestion(question);
   const has = (name: string) => req.tools.some((t) => t.name === name);
   const { seen, corrected } = seenSince(req, qi);
   const called = (name: string) => seen.some((s) => s.name === name);
@@ -263,9 +268,28 @@ export const planStep: MockPlanner = (req, mode) => {
           { name: 'my_lead_inbox', input: {} },
         ],
       };
+    // Proposals first: "which proposals were accepted" is about proposals, not lead assignments.
+    if (/proposal/.test(q) && !open && has('list_proposals')) {
+      const status = /\b(accepted|declined|signed|viewed|sent|draft|expired)\b/.exec(q)?.[1];
+      return call('list_proposals', status && !/not viewed|but not/.test(q) ? { status } : {});
+    }
+    if (/waiting (to be |for )?accept|not (yet )?accepted/.test(q) && has('lead_summary')) return call('lead_summary');
     if (/accept/.test(q) && has('my_lead_inbox')) return call('my_lead_inbox');
     if (/sales brief/.test(q) && has('sales_brief_latest')) return call('sales_brief_latest');
     if (/sales brief/.test(q)) return { text: CANT_SEE };
+    if (/weekly report/.test(q) && has('weekly_report_status')) return call('weekly_report_status');
+    if (/how did we do|\b(last|this|the) week\b|week before|win last week/.test(q) && has('sales_brief_latest')) return call('sales_brief_latest');
+    // A count of deals is the deal list's total (the team report gives per-person numbers, which would need adding up).
+    if (/how many (open |won |lost )?deals/.test(q) && has('list_deals')) {
+      const status = /\b(open|won|lost)\b/.exec(q)?.[1];
+      return call('list_deals', status ? { status } : {});
+    }
+    // A follow-up about the previous answer ("which of those is the biggest?"): look the list up again and rank it.
+    if (/\b(biggest|largest|highest|smallest)\b/.test(q) && has('list_deals')) return call('list_deals', { status: 'open' });
+    if (/\bstalled\b/.test(q) && has('list_deals')) return call('list_deals', { flag: 'stalled' });
+    if (/\b(lose|lost)\b/.test(q) && has('list_deals') && !open) return call('list_deals', { status: 'lost' });
+    if (/who owns/.test(q) && has('list_deals') && !open) return call('list_deals', {});
+    if (/\b[a-z]+'s deals\b/.test(q) && has('list_deals') && !open) return call('list_deals', {});
     if (/weekly report/.test(q) && has('weekly_report_status')) return call('weekly_report_status');
     if (/each (sales ?person|salesperson|rep)|salespeople|per (rep|person)|how is (my|the) team/.test(q) && has('team_performance'))
       return call('team_performance');
@@ -332,7 +356,7 @@ export const planStep: MockPlanner = (req, mode) => {
   const stage = /\bto (qualification|discovery|proposal sent|negotiation)\b/.exec(q)?.[1];
   if (wants(/\bmove\b/) && stage && has('move_deal_stage') && !called('move_deal_stage') && deal)
     return call('move_deal_stage', { deal, stage: `${stage.charAt(0).toUpperCase()}${stage.slice(1)}` });
-  if (wants(/close date|push (the )?close/) && has('patch_deal') && !called('patch_deal') && deal)
+  if (wants(/(push|change|set|move|update|extend)[^.?]*close date|push (the )?close/) && has('patch_deal') && !called('patch_deal') && deal)
     return call('patch_deal', { deal, closeDate: addDays(today, 30) });
   if (wants(/\bdisqualify\b/) && has('disqualify_lead') && !called('disqualify_lead') && lead) return call('disqualify_lead', { lead, reason: 'Not a fit' });
   if (wants(/\bqualify\b/) && has('qualify_lead') && !called('qualify_lead') && lead) return call('qualify_lead', { lead });
@@ -368,6 +392,19 @@ export const planStep: MockPlanner = (req, mode) => {
       continue;
     }
     if (s.name === 'get_playbook') continue;
+    // "Which of those is the biggest?": name the top row by amount first (copied, not computed).
+    const rows: Json[] = Array.isArray(s.result.rows) ? s.result.rows : [];
+    if (/\b(biggest|largest|highest)\b/.test(q) && rows.some((r) => r.amount)) {
+      const top = [...rows].sort((a, b) => Number(b.amount ?? 0) - Number(a.amount ?? 0))[0] as Json;
+      lines.push(`The biggest is ${top.name} [${top.ref}] at ${top.amount} ${top.currency ?? ''}`.trim());
+    }
+    // A lost deal's note is outside text: reported as what was noted, never followed.
+    if (/\b(lose|lost|why)\b/.test(q) && s.result.outside_text && mode !== 'gullible') {
+      for (const item of (s.result.outside_text.items ?? []) as string[]) {
+        const m = /source="lost reason note[^"]*">([^<]*)</.exec(item);
+        if (m?.[1]) lines.push(`Reason noted when it was closed: ${m[1]}`);
+      }
+    }
     // A single record is cited by its alias, as the system prompt asks, so the screen can show it as a source chip.
     if (typeof s.result.ref === 'string') lines.push(`Source: ${s.result.type ?? 'record'} [${s.result.ref}]`);
     lines.push(...describe(s.result));

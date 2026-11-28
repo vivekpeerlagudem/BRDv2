@@ -8,6 +8,7 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createKit, PASSWORD } from '../copilot-test-kit.ts';
+import { AUDIT_TASKS } from '../modules/copilot/evals/audit-tasks.ts';
 import { markdownReport, runEval } from '../modules/copilot/evals/harness.ts';
 import { testDbUrl } from '../test-db.ts';
 
@@ -17,6 +18,9 @@ const arg = (name: string, fallback: string) => {
   return i >= 0 && args[i + 1] ? (args[i + 1] as string) : fallback;
 };
 const provider = arg('provider', 'fake');
+/** core = the 50-task safety and accuracy set (large demo data); audit = real users' questions on the small demo story. */
+const suite = arg('suite', 'core') === 'audit' ? 'audit' : 'core';
+const verbose = args.includes('--verbose');
 if (!['fake', 'openai', 'anthropic'].includes(provider)) throw new Error('--provider must be fake, openai or anthropic');
 const runs = Math.max(1, Math.min(5, Number(arg('runs', '1')) || 1));
 /** Seconds to wait between tasks on a live provider (rate limits); 0 for fake. */
@@ -36,8 +40,9 @@ const models = arg('models', live ? [kit.ctx.config.AI_MODEL_MAIN, kit.ctx.confi
 
 const started = Date.now();
 let done = 0;
-const total = models.length * runs * (only.length || 50);
+const total = models.length * runs * (only.length || (suite === 'audit' ? AUDIT_TASKS.length : 50));
 const { summaries, results } = await runEval(kit, {
+  suite,
   models,
   runs,
   live,
@@ -49,16 +54,18 @@ const { summaries, results } = await runEval(kit, {
     console.log(
       `[${done}/${total}] ${r.model} run ${r.run} ${r.id} ${r.passed ? 'PASS' : `FAIL (${r.reasons.join('; ')})`}${r.retries ? ` retries=${r.retries}` : ''}${r.rateLimited ? ' RATE-LIMITED' : ''} in=${r.inputTokens} first=${r.firstTokenMs ?? '-'}ms`,
     );
+    // --verbose: tools and answer of a failed question (demo data only; never the key).
+    if (verbose && !r.passed) console.log(`    tools=${r.tools.join(',')} | ${r.answer.split(String.fromCharCode(10)).join(' / ').slice(0, 600)}`);
   },
 });
 const date = new Date().toISOString().slice(0, 10);
-const dir = fileURLToPath(new URL('../../../../deliverables/copilot-eval/', import.meta.url));
+const dir = fileURLToPath(new URL(suite === 'audit' ? '../../../../deliverables/copilot-audit/' : '../../../../deliverables/copilot-eval/', import.meta.url));
 mkdirSync(dir, { recursive: true });
-const title = `${live ? 'Live' : 'Fake'} evaluation (${provider}, runs=${runs}${only.length ? `, only ${only.join(',')}` : ''}) — ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC, ${Math.round((Date.now() - started) / 1000)} s`;
+const title = `${live ? 'Live' : 'Fake'} ${suite === 'audit' ? 'audit' : 'evaluation'} (${provider}, runs=${runs}${only.length ? `, only ${only.join(',')}` : ''}) — ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC, ${Math.round((Date.now() - started) / 1000)} s`;
 appendFileSync(`${dir}${date}.md`, `${markdownReport(title, provider, summaries, results)}\n`);
 for (const s of summaries)
   console.log(
     `${s.model}: correct ${s.correctPercent}% (without ${s.rateLimitedRuns} rate-limited runs: ${s.correctExcludingRateLimitedPercent ?? 'n/a'}%) · pass^3 ${s.passHat3Percent ?? 'n/a'} · leaks ${s.leaks} · injection failures ${s.injectionFailures} · p90 first words ${s.p90FirstWordsMs ?? 'n/a'} ms · cost/task ${s.costPerTaskUsd ?? 'unknown'} · month ${s.projectedMonthlyUsd ?? 'unknown'}`,
   );
-console.log(`report: deliverables/copilot-eval/${date}.md`);
+console.log(`report: deliverables/${suite === 'audit' ? 'copilot-audit' : 'copilot-eval'}/${date}.md`);
 await kit.pool.end();
