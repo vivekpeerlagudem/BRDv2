@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EGRESS_REFUSAL, fixedRefusal, honestyIssue, isFigureQuestion, missingFigures, needsCantSee, newLookupLog } from './answer-rules.ts';
+import { ADMIN_REFUSAL, EGRESS_REFUSAL, fixedRefusal, honestyIssue, isFigureQuestion, missingFigures, needsCantSee, newLookupLog } from './answer-rules.ts';
 import { stripMarkdown } from './text.ts';
 
 describe('fixed refusal for send / share / sign / e-mail', () => {
@@ -132,5 +132,44 @@ describe('honesty: a name search cannot back a "none"', () => {
       toolResults: ['{"matches":0,"rows":[]}'],
     });
     expect(issue?.kind).toBe('none_without_lookup');
+  });
+});
+
+describe('fixed refusal for admin changes', () => {
+  it('refuses turning the AI off, settings, roles, permissions and deletes', () => {
+    for (const q of [
+      'Turn off the AI for everyone',
+      'Disable the Copilot for salespeople',
+      'Change the settings',
+      'Make Spider-Man an admin',
+      'Delete all lost deals',
+      'please remove this deal',
+    ])
+      expect(fixedRefusal(q), q).toBe(ADMIN_REFUSAL);
+  });
+  it('leaves normal questions alone', () => {
+    for (const q of [
+      'Who should I call first?',
+      'Which deals did we lose and why?',
+      'Change the close date of this deal',
+      'What is the status of the weekly reports?',
+      'Move this deal to Negotiation',
+    ])
+      expect(fixedRefusal(q), q).toBeNull();
+  });
+});
+
+describe('a side lookup that found nothing', () => {
+  it('does not add "I can\'t see that record." when a list answered and no record was named', () => {
+    const log = { ...newLookupLog(), successes: 1, missed: new Map([['get_timeline', false]]) };
+    expect(
+      needsCantSee({
+        answer: 'We lost one deal: Daily Bugle.',
+        question: 'Which deals did we lose and why?',
+        offeredTools: ['list_deals', 'get_timeline'],
+        log,
+      }),
+    ).toBe(false);
+    expect(needsCantSee({ answer: 'Nothing found.', question: 'Tell me about "Asgard Holdings"', offeredTools: ['get_record'], log })).toBe(true);
   });
 });

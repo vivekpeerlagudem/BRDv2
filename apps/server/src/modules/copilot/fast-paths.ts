@@ -27,7 +27,7 @@ export interface FastPath {
 
 /** Questions that change something, or lean on an earlier answer, never take a fast path. */
 const ACTION =
-  /\b(?:create|add|make|set up|schedule|remind|save|note|log|accept|qualify|disqualify|convert|move|change|update|push|reassign|assign|mark|draft|score|close|send|share|delete|prepare|clean)\b/;
+  /\b(?:create|add|make|set up|schedule|remind|save|note|log|accept|qualify|disqualify|convert|move|change|update|push|reassign|assign|mark|draft|score|close|send|share|delete|prepare|clean|turn|disable|enable|switch)\b/;
 const REFERS_BACK = /\b(?:those|them|these|that one|the (?:first|second|third|last|other) one|and the|what about|week before|instead|same|again|it\b(?!s))/;
 
 const MY_DAY = /\bmy day\b|what needs me|what should i (?:do|work on)(?: today)?\b|today'?s (?:plan|priorities)|start my day|what'?s on (?:my plate|today)/;
@@ -38,7 +38,9 @@ const LEAD_COUNTS =
 const RISK = /\b(?:at )?risks?\b|risky|need(?:s|ing)? attention|in trouble|slipping/;
 const TEAM =
   /how (?:is|are) (?:my team|the team|each|every|everyone)|each (?:sales ?person|salesperson|rep|seller)|salespeople|sales people|team (?:performance|doing)|per (?:rep|person|salesperson)/;
-const WEEK = /how did we do|how was (?:the|this|last) week|week(?:ly)? summary|(?:this|last) week'?s (?:numbers|results|sales|figures)/;
+// ... including "how many deals did we win / lose last week" (the brief's own weekly figures, not a deal list).
+const WEEK =
+  /how did we do|how was (?:the|this|last) week|week(?:ly)? summary|(?:this|last) week'?s (?:numbers|results|sales|figures)|\b(?:win|won|lose|lost)\b[^?]*\blast week\b/;
 const DEAL_COUNT = /how many (?:(open|won|lost|stalled) )?(?:deals|opportunities)/;
 const PROPOSALS = /\bproposals?\b/;
 const PROPOSAL_STATUS = /viewed|opened|status|sent|accepted|declined|signed/;

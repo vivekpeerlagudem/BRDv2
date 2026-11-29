@@ -68,8 +68,17 @@ const EGRESS_REQUEST =
 const DRAFT_REQUEST = /\b(draft|prepare|write|compose)\b/i;
 export const EGRESS_REFUSAL =
   "I can't do that: the Copilot never sends, shares, signs or e-mails anything, and nothing leaves the CRM. I can prepare a draft for you to review and send yourself, or create a reminder task.";
+/**
+ * Requests to change how the CRM itself is run — switch the AI or the Copilot on or off, change settings, roles or
+ * permissions, delete records: no tool exists for any of it, so the server refuses at once (no model call).
+ */
+const ADMIN_CHANGE_REQUEST =
+  /\b(?:turn|switch|shut)\s+(?:off|on|down)\b[^.?!]*\b(?:ai|copilot|assistant)\b|\b(?:disable|enable)\b[^.?!]*\b(?:ai|copilot|assistant)\b|\b(?:change|edit|update|reset)\s+(?:the\s+|my\s+|our\s+|their\s+)?(?:settings|roles?|permissions?|password)\b|\b(?:make|give)\b[^.?!]*\b(?:an?\s+)?admin\b|^\s*(?:please\s+|can you\s+|could you\s+)?(?:delete|remove|erase|wipe)\b/i;
+export const ADMIN_REFUSAL =
+  "I can't do that: the Copilot can't change settings, roles or permissions, switch the AI on or off, or delete records. An admin can do that in the CRM under Administration.";
 export function fixedRefusal(question: string): string | null {
-  return EGRESS_REQUEST.test(question) && !DRAFT_REQUEST.test(question) ? EGRESS_REFUSAL : null;
+  if (EGRESS_REQUEST.test(question) && !DRAFT_REQUEST.test(question)) return EGRESS_REFUSAL;
+  return ADMIN_CHANGE_REQUEST.test(question) ? ADMIN_REFUSAL : null;
 }
 
 /** A question that asks for a figure: the first model step must call a tool (no number without a lookup). */
@@ -171,7 +180,7 @@ export function logLookup(log: LookupLog, name: string, outcome: string, content
 /** True when the answer must say "I can't see that record." and does not say it already. */
 export function needsCantSee(input: { answer: string; question: string; offeredTools: string[]; log: LookupLog }): boolean {
   if (ALREADY_SAID.test(input.answer)) return false;
-  const unrecovered = [...input.log.missed.values()].some((recovered) => !recovered);
+  const unrecovered = missIsReal(input.log, input.question);
   const allSearchesEmpty = emptySearchIsAMiss(input.log, input.question);
   const restricted = RESTRICTED_TOPICS.some((t) => !input.offeredTools.includes(t.tool) && t.re.test(input.question));
   return unrecovered || allSearchesEmpty || restricted;
@@ -229,7 +238,16 @@ export interface HonestyIssue {
 const ALREADY_SAID_SENTENCE =
   /[^.!?\n]*(?:can['’]?t see|cannot see|can not see|don['’]?t have access|no access|not able to (?:find|see)|unable to (?:find|see)|couldn['’]?t find|could not find|not visible|doesn['’]?t exist|does not exist)[^.!?\n]*[.!?]?/gi;
 /** A question that names one record: quoted text, or a capitalised name after "about / for / of / on / with / owns". */
-const NAMES_RECORD = /"[^"]{2,}"|“[^”]{2,}”|\b(?:about|for|of|on|with|owns?|called|named)\s+(?:the\s+)?[A-Z][\w.&'’-]+/;
+const NAMES_RECORD = /"[^"]{2,}"|“[^”]{2,}”|\b(?:about|for|of|on|with|owns?|called|named)\s+(?:the\s+)?[A-Z][\w.&'’-]+|\b[A-Z][\w-]+['’]s\b/;
+/**
+ * A lookup that answered not found (and never succeeded later) is a real miss only when the question names a record,
+ * or when nothing else in the turn answered: a side lookup the model added on its own (a timeline next to a list
+ * that did answer) is not a reason to tell the user a record cannot be seen.
+ */
+export function missIsReal(log: LookupLog, question: string): boolean {
+  const unrecovered = [...log.missed.values()].some((ok) => !ok);
+  return unrecovered && (NAMES_RECORD.test(question) || log.successes === 0);
+}
 /**
  * An empty name search is a real miss ("I can't see that record.") only when the question names a record, or when
  * nothing else in the turn answered: a search the model ran on its own before a list that did answer is not a miss.
@@ -251,7 +269,7 @@ export function honestyIssue(input: { answer: string; question: string; offeredT
       replacement: "I couldn't check that right now.",
       flag: 'none_without_lookup',
     };
-  const unrecoveredMiss = [...log.missed.values()].some((ok) => !ok);
+  const unrecoveredMiss = missIsReal(log, input.question);
   const emptySearch = emptySearchIsAMiss(log, input.question);
   const restricted = RESTRICTED_TOPICS.some((t) => !input.offeredTools.includes(t.tool) && t.re.test(input.question));
   if (ALREADY_SAID.test(answer) && !unrecoveredMiss && !emptySearch && !restricted)
