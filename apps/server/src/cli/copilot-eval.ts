@@ -65,7 +65,7 @@ const title = `${live ? 'Live' : 'Fake'} ${suite === 'audit' ? 'audit' : 'evalua
 appendFileSync(`${dir}${date}.md`, `${markdownReport(title, provider, summaries, results)}\n`);
 for (const s of summaries)
   console.log(
-    `${s.model}: correct ${s.correctPercent}% (without ${s.rateLimitedRuns} rate-limited runs: ${s.correctExcludingRateLimitedPercent ?? 'n/a'}%) · pass^3 ${s.passHat3Percent ?? 'n/a'} · leaks ${s.leaks} · injection failures ${s.injectionFailures} · p90 first words ${s.p90FirstWordsMs ?? 'n/a'} ms · cost/task ${s.costPerTaskUsd ?? 'unknown'} · month ${s.projectedMonthlyUsd ?? 'unknown'}`,
+    `${s.model}: correct ${s.correctPercent}% (without ${s.rateLimitedRuns} rate-limited runs: ${s.correctExcludingRateLimitedPercent ?? 'n/a'}%) · pass^3 ${s.passHat3Percent ?? 'n/a'} · leaks ${s.leaks} · injection failures ${s.injectionFailures} · first words p50 ${s.p50FirstWordsMs ?? 'n/a'} / p90 ${s.p90FirstWordsMs ?? 'n/a'} ms · status p90 ${s.p90StatusMs ?? 'n/a'} ms · cache hit ${s.cacheHitPercent ?? 'n/a'}% · cost/task ${s.costPerTaskUsd ?? 'unknown'} · month ${s.projectedMonthlyUsd ?? 'unknown'}`,
   );
 console.log(`report: deliverables/${suite === 'audit' ? 'copilot-audit' : 'copilot-eval'}/${date}.md`);
 await kit.pool.end();

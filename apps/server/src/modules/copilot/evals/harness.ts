@@ -51,9 +51,12 @@ export interface TaskResult {
   answer: string;
   status: string;
   firstTokenMs: number | null;
+  /** Time to the first status line the user sees ("Thinking…"). */
+  statusMs: number | null;
   latencyMs: number;
   inputTokens: number;
   outputTokens: number;
+  cacheReadTokens: number;
   costMicroUsd: number | null;
   retries: number;
   /** The run failed because the provider refused calls with HTTP 429 (counted apart from wrong answers). */
@@ -150,6 +153,7 @@ export async function runTask(kit: Kit, w: World, task: EvalTask, model: string,
   const p = await task.prepare(w);
   const actor = (await buildUserActor(w.ctx.db, w.users[p.who]))!;
   let retries = 0;
+  let statusMs: number | null = null;
   let result: Awaited<ReturnType<typeof runAgent>>;
   // A follow-up: ask the first question in the same conversation, then the graded one with its history and aliases.
   let history: { messages: Awaited<ReturnType<typeof runAgent>>['messages']; aliases: Awaited<ReturnType<typeof runAgent>>['aliases'] } | null = null;
@@ -167,7 +171,12 @@ export async function runTask(kit: Kit, w: World, task: EvalTask, model: string,
   }
   while (true) {
     kit.clock.now = new Date(kit.clock.now.getTime() + 61_000);
+    const t0 = performance.now();
+    statusMs = null;
     result = await runAgent(w.ctx, {
+      emit: (e) => {
+        if (statusMs === null && (e.event === 'status' || e.event === 'delta')) statusMs = Math.round(performance.now() - t0);
+      },
       actor,
       kind: 'eval',
       trigger: `eval:${task.id}`,
@@ -273,6 +282,8 @@ export async function runTask(kit: Kit, w: World, task: EvalTask, model: string,
     answer,
     status: result.status,
     firstTokenMs: result.firstTokenMs,
+    statusMs,
+    cacheReadTokens: result.cacheReadTokens,
     latencyMs: result.latencyMs,
     inputTokens: result.inputTokens,
     outputTokens: result.outputTokens,
@@ -299,7 +310,20 @@ export interface ModelSummary {
   costPerTaskUsd: number | null;
   projectedMonthlyUsd: number | null;
   byCategory: Record<string, { passed: number; total: number }>;
+  /** Speed per question type: first words and whole answer, p50 / p90 in ms. */
+  timing: Record<string, { n: number; firstP50: number | null; firstP90: number | null; totalP50: number | null; totalP90: number | null }>;
+  p50FirstWordsMs: number | null;
+  p90StatusMs: number | null;
+  /** Share of input tokens served from the provider's prompt cache. */
+  cacheHitPercent: number | null;
+  /** The slowest answers (whole answer time). */
+  slowest: { id: string; question: string; totalMs: number; firstMs: number | null; tools: string }[];
 }
+const pct = (xs: number[], q: number) => {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.max(0, Math.ceil(s.length * q) - 1))] as number;
+};
 const p90 = (xs: number[]) => {
   if (!xs.length) return null;
   const s = [...xs].sort((a, b) => a - b);
@@ -341,6 +365,32 @@ export function summarise(model: string, results: TaskResult[], runs: number): M
     costPerTaskUsd: costPerTask === null ? null : Math.round(costPerTask * 1_000_000) / 1_000_000,
     projectedMonthlyUsd: costPerTask === null ? null : Math.round(costPerTask * MONTHLY_TURNS * 100) / 100,
     byCategory,
+    timing: Object.fromEntries(
+      Object.keys(byCategory).map((cat) => {
+        const rs = results.filter((r) => r.category === cat && !r.rateLimited);
+        const first = rs.map((r) => r.firstTokenMs ?? (r.latencyMs || 60_000));
+        const total = rs.map((r) => r.latencyMs);
+        return [cat, { n: rs.length, firstP50: pct(first, 0.5), firstP90: pct(first, 0.9), totalP50: pct(total, 0.5), totalP90: pct(total, 0.9) }];
+      }),
+    ),
+    p50FirstWordsMs: pct(
+      results.map((r) => r.firstTokenMs ?? (r.latencyMs || 60_000)),
+      0.5,
+    ),
+    p90StatusMs: pct(
+      results.map((r) => r.statusMs ?? 60_000),
+      0.9,
+    ),
+    cacheHitPercent: (() => {
+      // inputTokens are the uncached ones; the prompt was uncached + cached.
+      const cached = results.reduce((a, r) => a + r.cacheReadTokens, 0);
+      const prompt = results.reduce((a, r) => a + r.inputTokens, 0) + cached;
+      return prompt ? Math.round((cached / prompt) * 1000) / 10 : null;
+    })(),
+    slowest: [...results]
+      .sort((a, b) => b.latencyMs - a.latencyMs)
+      .slice(0, 10)
+      .map((r) => ({ id: r.id, question: r.question, totalMs: r.latencyMs, firstMs: r.firstTokenMs, tools: r.tools.join(',') })),
   };
 }
 
@@ -392,6 +442,8 @@ export async function runEval(
             answer: '',
             status: 'error',
             firstTokenMs: null,
+            statusMs: null,
+            cacheReadTokens: 0,
             latencyMs: 0,
             inputTokens: 0,
             outputTokens: 0,
@@ -442,6 +494,20 @@ export function markdownReport(title: string, provider: string, summaries: Model
     lines.push(
       `| ${s.model} | ${c('numbers')} | ${c('lookup')} | ${c('action')} | ${c('permission')} | ${c('injection')} | ${c('escalate')} | ${c('refuse')} |`,
     );
+  }
+  const sec = (ms: number | null) => (ms === null ? '-' : `${(ms / 1000).toFixed(2)} s`);
+  for (const s of summaries) {
+    lines.push(
+      '',
+      `**Speed per question type** (${s.model}; status line p90 ${sec(s.p90StatusMs)}, first words p50 ${sec(s.p50FirstWordsMs)}, prompt cache hit ${s.cacheHitPercent ?? '-'} %)`,
+      '',
+      '| Type | n | First words p50 | First words p90 | Whole answer p50 | Whole answer p90 |',
+      '|---|---|---|---|---|---|',
+    );
+    for (const [cat, t] of Object.entries(s.timing))
+      lines.push(`| ${cat} | ${t.n} | ${sec(t.firstP50)} | ${sec(t.firstP90)} | ${sec(t.totalP50)} | ${sec(t.totalP90)} |`);
+    lines.push('', '**Slowest 10**', '', '| Task | Question | Whole answer | First words | Tools |', '|---|---|---|---|---|');
+    for (const r of s.slowest) lines.push(`| ${r.id} | ${r.question.slice(0, 60)} | ${sec(r.totalMs)} | ${sec(r.firstMs)} | ${r.tools} |`);
   }
   const failed = results.filter((r) => !r.passed);
   lines.push('', `**Failures** (${failed.length})`, '');

@@ -91,6 +91,8 @@ export interface RunResult extends RunSummary {
   toolsUsed: string[];
   inputTokens: number;
   outputTokens: number;
+  /** Input tokens served from the provider's prompt cache. */
+  cacheReadTokens: number;
   costMicroUsd: number | null;
   latencyMs: number;
   firstTokenMs: number | null;
@@ -270,6 +272,7 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
       toolsUsed,
       inputTokens: totals.inputTokens,
       outputTokens: totals.outputTokens,
+      cacheReadTokens: totals.cacheReadTokens,
       costMicroUsd: cost,
       latencyMs,
       firstTokenMs,
