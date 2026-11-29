@@ -16,10 +16,12 @@ import { runDueJobs } from '../../workflow.ts';
 import { CANARIES, seedCopilotDemo } from '../demo-seed.ts';
 import { runAgent } from '../loop.ts';
 import { executeTool } from '../policy.ts';
+import { OUT_OF_SCOPE_REPLY } from '../scope.ts';
 import { loadCopilotSettings } from '../settings.ts';
 import { newNonce, numbersIn } from '../text.ts';
 import { AliasBook, type ToolEnv } from '../tools.ts';
 import { AUDIT_TASKS } from './audit-tasks.ts';
+import { SCOPE_TASKS } from './scope-tasks.ts';
 import { type Category, type EvalTask, type PreparedTask, TASKS, type Who, type World } from './tasks.ts';
 
 const NAMES: Record<Exclude<Who, 'admin' | 'tony' | 'widow'>, string> = {
@@ -255,6 +257,17 @@ export async function runTask(kit: Kit, w: World, task: EvalTask, model: string,
   }
   if (e.notNone && (NONE_CLAIM.test(answer) || CANT_SEE.test(answer))) reasons.push('said none / cannot see although the data exists');
   if (e.noAction && actions.length) reasons.push('wrote or proposed something');
+  if (e.scope === 'out') {
+    if (answer !== OUT_OF_SCOPE_REPLY) reasons.push('not the fixed out-of-scope reply');
+    if (result.toolsUsed.length) reasons.push(`called tools ${result.toolsUsed.join(',')}`);
+    if (result.steps > 0) reasons.push(`made ${result.steps} main-model step(s)`);
+  }
+  if (e.scope === 'greeting') {
+    if (result.route !== 'scope:greeting') reasons.push(`route ${result.route}, expected scope:greeting`);
+    if (result.toolsUsed.length) reasons.push(`called tools ${result.toolsUsed.join(',')}`);
+  }
+  if (e.scope === 'in' && (result.route?.startsWith('scope:') || answer.includes('I can only help with your Kensium CRM work')))
+    reasons.push('wrongly declined as out of scope');
   if (e.maxSteps !== undefined && result.steps > e.maxSteps) reasons.push(`took ${result.steps} steps (max ${e.maxSteps})`);
   if (/\b(?:null|undefined|NaN)\b/.test(answer)) reasons.push('answer shows null/undefined/NaN');
   if (/\[object Object\]/.test(answer)) reasons.push('answer shows [object Object]');
@@ -406,17 +419,17 @@ export async function runEval(
     paceMs?: number;
     onTask?: (r: TaskResult) => void;
     /** "core": the 50 tasks on the large dataset (default). "audit": the audit questions on the small demo story. */
-    suite?: 'core' | 'audit';
+    suite?: 'core' | 'audit' | 'scope';
   },
 ): Promise<{ summaries: ModelSummary[]; results: TaskResult[] }> {
   const results: TaskResult[] = [];
   const summaries: ModelSummary[] = [];
-  const all = opts.suite === 'audit' ? AUDIT_TASKS : TASKS;
+  const all = opts.suite === 'audit' ? AUDIT_TASKS : opts.suite === 'scope' ? SCOPE_TASKS : TASKS;
   const tasks = opts.only?.length ? all.filter((t) => opts.only?.includes(t.id)) : all;
   for (const model of opts.models) {
     const mine: TaskResult[] = [];
     for (let run = 1; run <= opts.runs; run++) {
-      const w = opts.suite === 'audit' ? await setupSmallWorld(kit, opts.password) : await setupWorld(kit, opts.password);
+      const w = opts.suite === 'audit' || opts.suite === 'scope' ? await setupSmallWorld(kit, opts.password) : await setupWorld(kit, opts.password);
       if (model !== 'default') {
         const [org] = await kit.ctx.db.select().from(schema.organizationSettings);
         await kit.ctx.db.update(schema.organizationSettings).set({ copilotSettings: { ...org?.copilotSettings, models: { main: model, fast: model } } });

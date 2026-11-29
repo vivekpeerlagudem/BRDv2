@@ -64,9 +64,9 @@ describe.skipIf(!hasTestDb())('Copilot administration and budgets (PostgreSQL in
   it('kill switch: off overall or per role stops the Copilot with a clear message; the CRM keeps working', async () => {
     await kit.call('admin', 'PATCH', '/admin/copilot/settings', { roles: { salesperson: false } });
     expect((await ask('rep1', 'hello')).error).toMatchObject({ code: 'AI_DISABLED' });
-    expect((await ask('manager', 'hello')).done.status).toBe('completed');
+    expect((await ask('manager', 'Give me three questions to ask in a discovery meeting')).done.status).toBe('completed');
     await kit.call('admin', 'PATCH', '/admin/copilot/settings', { enabled: false, roles: { salesperson: true } });
-    expect((await ask('manager', 'hello')).error).toMatchObject({ code: 'AI_DISABLED' });
+    expect((await ask('manager', 'Give me three questions to ask in a discovery meeting')).error).toMatchObject({ code: 'AI_DISABLED' });
     expect(kit.ai.converseCalls).toHaveLength(1);
     expect((await kit.call('rep1', 'GET', '/deals')).status).toBe(200);
     await kit.call('admin', 'PATCH', '/admin/copilot/settings', { enabled: true });

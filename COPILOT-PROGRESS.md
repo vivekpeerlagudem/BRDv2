@@ -445,3 +445,20 @@ Notes for whoever resumes:
 - crm_dev was reseeded with AI_PROVIDER=fake; the brief and 3 weekly reports were regenerated on OpenAI (no fallback) and the brief was approved as Tony Stark.
 - Manual checklist: deliverables/qa/Manual-QA-Checklist.md.
 - Next steps (not started): name verification, a 100+ question eval set, a CI fixture eval, orchestration flows, bring first-words p90 under 2 s, fix the 3 e2e data mismatches.
+
+## Copilot scope: CRM only (2026-11-29)
+- Scope gate (modules/copilot/scope.ts) runs at the start of every chat turn, before any tool or main-model call:
+  keyword rules (greeting / off-topic / rule-breaking / CRM and sales words) → one tiny fast-model classification only
+  when the rules cannot place a question → an unclear message in an ongoing conversation stays in scope. An
+  out-of-scope question gets the fixed reply (route 'scope:out', 0 steps, 0 tools); greetings get a short reply
+  ('scope:greeting'). Second guard: system prompt rule 9 (PROMPT_VERSION copilot/v4); a main-model decline of a
+  question the rules placed in sales work gets one correction note.
+- Permanent eval: `pnpm copilot:eval --suite scope` (29 off-topic/rule-breaking, 10 sales help, 5 greetings), with
+  reports in deliverables/copilot-scope/. The same lists drive scope.test.ts and copilot-scope.integration.test.ts.
+- Live (OpenAI, 2 runs): 88/88. Declined correctly 58/58, allowed correctly 20/20, greetings 10/10, wrongly declined 0.
+  Decline reply p50 2 ms / p90 2 ms (rules); max 651 ms (classifier call). Live CRM audit with the main model
+  gpt-6-luna: 49/49; no audit question was declined.
+- Pacing: the free-tier waits were active for OpenAI (the eval paused 8 s per task; the adapter paced on the
+  x-ratelimit headers). Now AI_PACING=auto: off for api.openai.com, on for AI_FREE_TIER=true or other hosts (Groq,
+  Gemini). Scope eval before 842 s (88 tasks, both models), after 64 s (44 tasks) / 112 s (88 tasks).
+- Note: the AI_PRICES entry for gpt-5.4-nano gives cost 0 in the reports; check that entry.

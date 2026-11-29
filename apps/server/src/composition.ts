@@ -45,6 +45,7 @@ export function buildContext(
               apiKey: config.AI_API_KEY,
               defaultModel: config.AI_MODEL_MAIN,
               reasoningEffort: config.AI_REASONING_EFFORT,
+              pacing: aiPacing(config),
             })
           : new MockAiProvider()),
     email: new LogEmail(logger),
@@ -63,4 +64,15 @@ export function buildContext(
     now: overrides.now ?? (() => new Date()),
   };
   return { ctx, pool, auth: createAuth(db, config) };
+}
+
+/** Per-provider pacing (see AI_PACING): free tiers wait for their per-minute budget; a paid OpenAI key never waits. */
+export function aiPacing(config: { AI_PACING: 'auto' | 'on' | 'off'; AI_FREE_TIER: 'true' | 'false'; AI_BASE_URL?: string | undefined }): boolean {
+  if (config.AI_PACING !== 'auto') return config.AI_PACING === 'on';
+  if (config.AI_FREE_TIER === 'true') return true;
+  let host = '';
+  try {
+    host = new URL(config.AI_BASE_URL ?? '').host;
+  } catch {}
+  return host !== 'api.openai.com';
 }

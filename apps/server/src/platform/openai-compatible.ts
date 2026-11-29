@@ -218,6 +218,9 @@ interface Options {
   now?: () => number;
   /** Retry an HTTP 429 inside the adapter (silently). Off by default: the Copilot chat retries itself and tells the user. */
   retryRateLimits?: boolean;
+  /** Wait for the per-minute token budget from the x-ratelimit-* headers before sending (free tiers such as Groq or
+   *  Gemini). Off for a paid key with large limits (api.openai.com): no artificial waits, a 429 is still handled. */
+  pacing?: boolean;
 }
 
 export class OpenAiCompatibleProvider implements AiProvider {
@@ -232,6 +235,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
   private readonly now: () => number;
   private readonly budgets = new Map<string, Budget>();
   private readonly retryRateLimits: boolean;
+  private readonly pacing: boolean;
 
   constructor(opts: Options) {
     this.baseUrl = (opts.baseUrl ?? '').replace(/\/+$/, '');
@@ -242,6 +246,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
     this.sleep = opts.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.now = opts.now ?? (() => Date.now());
     this.retryRateLimits = opts.retryRateLimits ?? false;
+    this.pacing = opts.pacing ?? true;
   }
 
   /** Remembers the x-ratelimit-* headers of a response (providers that do not send them are never paced). */
@@ -266,7 +271,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
    * the request budget is used up (e.g. the daily request limit), instead of waiting or failing at the provider.
    */
   private paceMs(model: string, estimate: number): number {
-    const b = this.budgets.get(model);
+    const b = this.pacing ? this.budgets.get(model) : undefined;
     if (!b) return 0;
     const now = this.now();
     if (b.requestsLeft <= 0 && b.requestsResetAt > now) {

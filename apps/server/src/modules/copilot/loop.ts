@@ -39,6 +39,7 @@ import { cleanAnswer, formatMoney, newNonce, stripMarkdown, ungroundedNumbers } 
 import './summary-tools.ts'; // registers lead_summary, call_list, deal_risks
 import './my-day-tool.ts'; // registers my_day
 import { planFastPath } from './fast-paths.ts';
+import { greetingReply, OUT_OF_SCOPE_REPLY, parseScopeLabel, SCOPE_CLASSIFIER_SYSTEM, scopeByRules } from './scope.ts';
 import { pickPlaybook, selectTools } from './tool-select.ts';
 import { AliasBook, getTool, notVisible, type RefType, type ToolDef, type ToolEnv, type TurnState, toolSpec, toolsForRole } from './tools.ts';
 
@@ -88,6 +89,8 @@ export interface RunResult extends RunSummary {
   /** Everything said in this run, for the conversation store (never for logs). */
   messages: AiMessage[];
   aliases: AliasBook;
+  /** How the run was answered: 'scope:out', 'scope:greeting', 'fast:template', 'fast:phrase' or 'main'. */
+  route: string | null;
   steps: number;
   toolCalls: number;
   toolsUsed: string[];
@@ -290,6 +293,7 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
       ...summary,
       messages: newMessages,
       aliases: turn.aliases,
+      route,
       steps,
       toolCalls: turn.toolCalls,
       toolsUsed,
@@ -302,6 +306,59 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
       groundingFailures,
       injectionFlags: turn.injectionFlags,
     };
+  };
+  /** One tiny call on the fast model, no tools, for a question the scope rules could not place. A failure counts as
+   *  in scope: the main model still has the scope rule in its system prompt. */
+  const classifyScope = async (): Promise<'in' | 'out' | 'greeting'> => {
+    const scopeModel = modelFor(ctx, settings, 'fast');
+    const stepStarted = performance.now();
+    let result: AiConverseResult | null = null;
+    try {
+      await assertBudget(ctx, settings);
+      result = await ctx.ai.converse({
+        requestId: randomUUID(),
+        ...(input.requestId ? { correlationId: input.requestId } : {}),
+        feature,
+        model: scopeModel,
+        effort: 'low',
+        maxTokens: 16,
+        timeoutMs: 8_000,
+        system: SCOPE_CLASSIFIER_SYSTEM,
+        tools: [],
+        messages: [{ role: 'user', content: [{ type: 'text', text: input.question.slice(0, 1000) }] }],
+        userRef: sha256Hex(`ai-user:${actor.userId}`).slice(0, 32),
+      });
+    } catch {
+      result = null;
+    }
+    const stepCost = result ? costMicroUsd(ctx, result.model, result) : null;
+    await ctx.db.insert(schema.aiUsage).values({
+      feature,
+      provider: ctx.ai.name,
+      model: result?.model ?? scopeModel,
+      userId: actor.userId,
+      inputTokens: result?.inputTokens ?? 0,
+      outputTokens: result?.outputTokens ?? 0,
+      cacheReadTokens: result?.cacheReadTokens ?? 0,
+      cacheWriteTokens: result?.cacheWriteTokens ?? 0,
+      outcome: result ? 'success' : 'error',
+      requestId: runId,
+      correlationId: input.requestId ?? null,
+      providerRequestId: result?.providerRequestId ?? null,
+      promptVersion: PROMPT_VERSION,
+      latencyMs: Math.round(performance.now() - stepStarted),
+      attempts: 1,
+      costMicroUsd: stepCost,
+      errorCode: result ? null : 'scope_check_failed',
+      simulated: ctx.ai.simulated,
+    });
+    if (!result) return 'in';
+    totals.inputTokens += result.inputTokens;
+    totals.outputTokens += result.outputTokens;
+    totals.cacheReadTokens += result.cacheReadTokens;
+    cost = cost === null || stepCost === null ? null : cost + stepCost;
+    const text = result.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
+    return parseScopeLabel(text);
   };
   const stop = async (s: AgentRunStatus, code: string, message: string): Promise<RunResult> => {
     status = s;
@@ -330,6 +387,25 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
     firstTokenMs = Math.round(performance.now() - started);
     emit({ event: 'delta', data: { text: refusal } });
     return finish();
+  }
+
+  /** The scope rules placed this question in CRM or sales work: a decline by the main model is a mistake. */
+  let inScopeByRule = false;
+  // ── scope gate: Kensium CRM and sales work only, decided before any tool or main-model call (scope.ts) ──
+  if (input.kind === 'chat' || input.kind === 'eval') {
+    let verdict = scopeByRules(input.question, (input.history?.length ?? 0) > 0);
+    inScopeByRule = verdict === 'in';
+    if (verdict === 'unclear') verdict = await classifyScope();
+    if (verdict !== 'in') {
+      const reply = verdict === 'out' ? OUT_OF_SCOPE_REPLY : greetingReply(verdict === 'thanks' ? 'thanks' : 'greeting');
+      route = verdict === 'out' ? 'scope:out' : 'scope:greeting';
+      if (verdict === 'out') flags.push('out_of_scope');
+      answer = reply;
+      newMessages.push({ role: 'user', content: [{ type: 'text', text: input.question }] }, { role: 'assistant', content: [{ type: 'text', text: reply }] });
+      firstTokenMs = Math.round(performance.now() - started);
+      emit({ event: 'delta', data: { text: reply } });
+      return finish();
+    }
   }
 
   // ── context: static system rules → role tool list → session block → history → question ──
@@ -379,6 +455,7 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
   let completed = false;
   let busyRetries = 0;
   let honestyRetried = false;
+  let scopeRetried = false;
   let truncatedRetried = false;
   /** The draft answer when a correction note was sent: kept if the model answers the note instead of the user. */
   let draftBeforeNote: string | null = null;
@@ -648,6 +725,24 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
           {
             type: 'text',
             text: `The question asks for ${missing.map((m) => `${m.label} (the tool result says ${m.value})`).join(', ')}, but your answer does not give ${missing.length > 1 ? 'them' : 'it'}. Rewrite the answer with every figure asked for, copied exactly with its currency or unit. ${REPLY_ONLY}`,
+          },
+        ],
+      };
+      messages.push(note);
+      newMessages.push(note);
+      continue;
+    }
+    // Scope: the rules already placed the question in sales work, so the decline sentence from the model is a slip
+    // (it happens now and then on sales-help questions): one note to answer the question instead.
+    if (inScopeByRule && !scopeRetried && steps < CAPS.maxSteps && cleaned.text.includes(OUT_OF_SCOPE_REPLY.slice(0, 40))) {
+      scopeRetried = true;
+      emit({ event: 'reset', data: {} });
+      const note: AiMessage = {
+        role: 'user',
+        content: [
+          {
+            type: 'text',
+            text: `This question is part of the user's sales work (checked by the server), so it is in scope: answer it fully now, without the scope sentence. ${REPLY_ONLY}`,
           },
         ],
       };

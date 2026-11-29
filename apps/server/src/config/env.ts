@@ -49,6 +49,9 @@ const envSchema = z.object({
   AI_RETRY_DELAY_MS: z.coerce.number().int().min(0).max(30000).default(1000),
   /** Free-tier provider (per-minute token limits): one question may wait for the next token window (up to 180 s). */
   AI_FREE_TIER: z.enum(['true', 'false']).default('false'),
+  /** Waiting for the provider's per-minute token budget before each call. auto: on for AI_FREE_TIER=true or an
+   *  OpenAI-compatible host other than api.openai.com (Groq, Gemini free tiers); off for api.openai.com. */
+  AI_PACING: z.enum(['auto', 'on', 'off']).default('auto'),
   /** Copilot fast paths (routing picks the tools for common questions; no planning step). On unless 'false'. */
   COPILOT_FAST_PATHS: z.enum(['true', 'false']).default('true'),
   AI_RATE_PER_MINUTE: z.coerce.number().int().min(1).max(1000).default(20),

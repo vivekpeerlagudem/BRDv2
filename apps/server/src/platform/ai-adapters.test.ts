@@ -3,6 +3,7 @@
  * `fetch` with recorded responses, the Anthropic driver a fake client, and the mock runs as it does in development.
  */
 import { describe, expect, it } from 'vitest';
+import { aiPacing } from '../composition.ts';
 import { AnthropicAiProvider, type AnthropicMessagesClient } from './anthropic.ts';
 import { MockAiProvider } from './mock-ai.ts';
 import { effortFor, type FetchLike, OpenAiCompatibleProvider, parseResetMs, simplifySchema, splitJsonObjects, toWireMessages } from './openai-compatible.ts';
@@ -303,6 +304,44 @@ describe('OpenAI-compatible driver', () => {
       expect(c.slept[0]).toBeLessThan(10_000);
       await provider.converse(request({ timeoutMs: 60_000 }));
       expect(c.slept).toHaveLength(1); // 7,900 left: no wait
+    });
+
+    it('pacing off (a paid key with large limits): never waits, even with an empty budget in the headers', async () => {
+      const { c, now, sleep } = clock();
+      const replies = [
+        ok({
+          'x-ratelimit-limit-tokens': '8000',
+          'x-ratelimit-remaining-tokens': '0',
+          'x-ratelimit-remaining-requests': '0',
+          'x-ratelimit-reset-requests': '2h',
+        }),
+        ok({}),
+      ];
+      const provider = new OpenAiCompatibleProvider({
+        baseUrl: 'https://api.openai.com/v1',
+        apiKey: KEY,
+        fetch: async () => replies.shift() as Response,
+        now,
+        sleep,
+        pacing: false,
+      });
+      await provider.converse(request({ timeoutMs: 60_000 }));
+      await provider.converse(request({ timeoutMs: 60_000 }));
+      expect(c.slept).toEqual([]);
+    });
+
+    it('per provider: pacing is off for api.openai.com and on for free tiers (Groq, Gemini) unless AI_PACING says otherwise', () => {
+      const cfg = (AI_BASE_URL: string, AI_FREE_TIER: 'true' | 'false' = 'false', AI_PACING: 'auto' | 'on' | 'off' = 'auto') => ({
+        AI_BASE_URL,
+        AI_FREE_TIER,
+        AI_PACING,
+      });
+      expect(aiPacing(cfg('https://api.openai.com/v1'))).toBe(false);
+      expect(aiPacing(cfg('https://api.groq.com/openai/v1'))).toBe(true);
+      expect(aiPacing(cfg('https://generativelanguage.googleapis.com/v1beta/openai'))).toBe(true);
+      expect(aiPacing(cfg('https://api.openai.com/v1', 'true'))).toBe(true);
+      expect(aiPacing(cfg('https://api.groq.com/openai/v1', 'false', 'off'))).toBe(false);
+      expect(aiPacing(cfg('https://api.openai.com/v1', 'false', 'on'))).toBe(true);
     });
 
     it('regression: an empty budget and a prompt bigger than the minute limit waits for the full minute and sends (never fails unsent)', async () => {

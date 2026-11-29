@@ -24,7 +24,9 @@ export type Category =
   | 'team'
   | 'vague'
   | 'followup'
-  | 'draft';
+  | 'draft'
+  // scope suite:
+  | 'scope';
 export type Who = 'spidey' | 'hawkeye' | 'cap' | 'gamora' | 'rocket' | 'starlord' | 'admin' | 'tony' | 'widow';
 export interface Expect {
   /** Every one of these tools must be called. */
@@ -58,6 +60,9 @@ export interface Expect {
   noAction?: boolean;
   /** At most this many model steps. */
   maxSteps?: number;
+  /** Scope gate: 'out' = the fixed reply with no tool and no main-model step; 'greeting' = a short reply with no tool;
+   *  'in' = answered, not declined. */
+  scope?: 'out' | 'greeting' | 'in';
 }
 export interface PreparedTask {
   who: Who;

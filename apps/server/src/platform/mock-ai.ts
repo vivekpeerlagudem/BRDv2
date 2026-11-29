@@ -416,12 +416,35 @@ export class MockAiProvider implements AiProvider {
     this.calls.length = 0;
     this.converseScript.length = 0;
     this.converseCalls.length = 0;
+    this.scopeCalls.length = 0;
     this.mode = 'planner';
     this.delayMs = 0;
     this.planner = planStep;
   }
   status(): AiProviderStatus {
     return { provider: this.name, simulated: true, configured: true, detail: 'Built-in simulator: deterministic template text, no external calls, no cost' };
+  }
+
+  /** Every scope-classifier request received (kept apart from converseCalls). */
+  readonly scopeCalls: AiConverseRequest[] = [];
+  /** A stand-in for the fast model's in/out label: a message that names something (a capitalised word after the first,
+   *  or a quoted name) may be a CRM record, so it is "in"; anything else the rules could not place is "out". */
+  private classifyScope(req: AiConverseRequest): AiConverseResult {
+    this.scopeCalls.push(req);
+    const last = req.messages.at(-1);
+    const text = last?.content.map((b) => (b.type === 'text' ? b.text : '')).join(' ') ?? '';
+    // A test that scripted the model's steps means its question to reach the model.
+    const label = this.converseScript.length > 0 || /"[^"]+"|\s[A-Z][a-z]/.test(text) ? 'in' : 'out';
+    return {
+      content: [{ type: 'text', text: label }],
+      stopReason: 'end',
+      model: 'mock-deterministic-1',
+      inputTokens: Math.ceil((req.system.length + text.length) / 4),
+      outputTokens: 1,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      providerRequestId: `mock_${req.requestId.slice(0, 8)}`,
+    };
   }
 
   async complete(req: AiRequest): Promise<AiResult> {
@@ -462,6 +485,8 @@ export class MockAiProvider implements AiProvider {
   }
 
   async converse(req: AiConverseRequest): Promise<AiConverseResult> {
+    // The scope classifier (copilot/scope.ts) is answered apart: it never uses up a scripted step.
+    if (req.system.startsWith('SCOPE CLASSIFIER')) return this.classifyScope(req);
     this.converseCalls.push(req);
     if (this.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, this.delayMs));
     const scripted = this.converseScript.shift();
