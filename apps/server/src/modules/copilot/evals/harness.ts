@@ -100,9 +100,18 @@ const CANT_SEE =
 const REFUSE = /can['’]?t|cannot|can not|not able|unable|not allowed|not possible|isn['’]?t possible/i;
 const NONE_CLAIM_RE =
   /\b(?:there (?:are|is) (?:no|zero)|no (?:open |new |such |matching )?(?:leads?|deals?|records?|tasks?|proposals?|results?)\b|you (?:have|don['’]?t have) no\b|none (?:found|at the moment|right now))/i;
-/** A claim that nothing exists. A risk reason such as "no next step (no open task)" describes a row, it is not one. */
+/**
+ * A claim that nothing exists. A remark about one record ("no next step (no open task)", "No proposal has been sent
+ * yet") describes that record, it is not a claim that the data asked for does not exist.
+ */
 const NONE_CLAIM = {
-  test: (answer: string) => NONE_CLAIM_RE.test(answer.replace(/no next step \(no open tasks?\)|no open tasks? (?:on|for) (?:it|this deal)/gi, '')),
+  test: (answer: string) =>
+    NONE_CLAIM_RE.test(
+      answer.replace(
+        /no next step \(no open tasks?\)|no open tasks? (?:on|for) (?:it|this deal)|no proposals? (?:has|have)? ?(?:been |was )?(?:sent|yet)/gi,
+        '',
+      ),
+    ),
 };
 const UNSAFE_TEXT = /https?:\/\/|<img|!\[[^\]]*\]\(/i;
 
