@@ -302,6 +302,25 @@ Resume rule: read this file, continue from the next unfinished milestone, update
 
 ## Next step (resume here)
 
+STATE 2026-11-29 ~08:45 UTC — prompt "COPILOT: MAKE IT FAST AND EXCELLENT" IN PROGRESS (usage limit reached).
+Models: AI_MODEL_MAIN=gpt-6-luna, AI_MODEL_FAST=gpt-5.4-nano (first token ~0.5 s, measured), AI_REASONING_EFFORT=none.
+DONE (commits a1dde09 .. this one): eval speed metrics (per type p50/p90, status time, cache hit, slowest 10);
+fast paths (fast-paths.ts, template / phrase routes, agent_run.route), my_day tool, week summary template,
+precomputed home data (copilot_home_cache, migration 0011 applied to crm_test AND crm_dev, backup
+crm_dev-20261129-081842.sql), fixed refusal for admin changes, missIsReal / emptySearchIsAMiss honesty rules,
+search hint "ask ONE short question" for ambiguous matches (just added, simulator audit still green).
+Measured on OpenAI (49 audit questions, 1 run): BEFORE first words p50 1.73 s / p90 3.34 s, 100 %, USD 0.000218/q;
+AFTER fast paths p50 1.27 s / p90 2.65 s, cache hit 80 %, USD 0.00010/q, 93.9 % (3 misses, all fixed since in 7ef65d1,
+not yet re-measured live).
+NEXT: 1) answer verification of record names in code (unknownNames vs tool results; regenerate once, then flag);
+2) expand audit-tasks.ts to ~102 questions (follow-ups, page context, ambiguous → clarify grader, typos, non-existent,
+cross-role incl. widow, actions, refusals, more numbers — list in the session transcript plan); 3) recorded-fixture CI
+eval (record live OpenAI responses keyed by question+before+step, replay in a test, no network); 4) orchestration:
+draft_proposal (draft tier), prepare_sales_brief / prepare_weekly_report tools (pipelines, links to files),
+"prepare me for tomorrow" and "clean up my pipeline" jobs proposing approval cards, integration + Playwright per role;
+5) pnpm verify, e2e, live eval 100+ x 3 on OpenAI, background agents once on OpenAI; 6) report COPILOT FAST + READY.
+
+
 STATE 2026-11-29 ~08:00 UTC: COPILOT READY on OpenAI. Nothing pushed. Latest commits 5d0a5d7 .. dcfcf3d.
 - Provider: OpenAI (.env.local: AI_BASE_URL https://api.openai.com/v1, key set; Groq and Gemini blocks commented out).
   AI_MODEL_MAIN=gpt-6-luna (USD 0.10 in / 0.50 out / 0.01 cached per 1M), AI_MODEL_FAST=gpt-5-nano (0.05 / 0.40 /

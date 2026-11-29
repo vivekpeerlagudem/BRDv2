@@ -253,10 +253,13 @@ const searchRecords = tool({
     // matches are clearly different records.
     const companies = rows.filter((r) => r.type === 'company');
     const company = companies.length === 1 ? companies[0] : undefined;
+    const records = rows.filter((r) => r.type !== 'colleague');
     const hint =
       company && rows.every((r) => r.type === 'company' || r.type === 'colleague' || (r.type === 'deal' && r.name.startsWith(company.name)))
         ? `Open ${company.ref} with get_record now; do not ask which one.`
-        : undefined;
+        : records.length > 1
+          ? 'Several different records match and the question does not say which: ask the user ONE short question listing their names. Do not pick one.'
+          : undefined;
     return { data: { matches: rows.length, rows, ...(hint ? { next: hint } : {}) }, untrusted };
   },
 });
