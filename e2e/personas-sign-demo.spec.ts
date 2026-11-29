@@ -32,7 +32,7 @@ test('e-signature across people — request, sign, complete, close', async ({ pa
     await j(await api.post('/contacts', { firstName: 'Dana', lastName: `Buyer${stamp}`, email: `dana@demo-sign-${stamp}.example`, companyId }))
   ).id;
   const deal = await j(await api.post('/deals', { name: `Demo Sign Deal ${stamp}`, companyId, amount: '12000', contactIds: [contactId] }));
-  const template = (await j(await api.get('/templates'))).find((t: { name: string; published: boolean }) => t.name === 'Services proposal' && t.published);
+  const template = (await j(await api.get('/templates'))).find((t: { name: string; published: boolean }) => /services proposal/i.test(t.name) && t.published);
   const proposal = await j(await api.post(`/deals/${deal.id}/proposals`, { templateId: template.id }));
   const pv = await j(await api.get(`/proposals/${proposal.id}`));
   const content = {

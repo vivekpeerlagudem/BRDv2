@@ -260,23 +260,23 @@ test('list views sort by column, and a company without open deals can be archive
 test('manager reassigns a deal and a company inside their team; the timeline shows it', async ({ page }) => {
   await login(page, 'morgan@northwind.example');
   await page.goto(`/deals/${ids.deal}`);
-  await expect(page.getByText('Owner Riley Chen')).toBeVisible();
+  await expect(page.getByText('Owner Spider-Man')).toBeVisible();
   await page.getByRole('button', { name: 'Change owner' }).click();
   let owner = dialog(page, 'Change deal owner');
   const options = await owner.getByLabel('New owner').locator('option').allTextContents();
-  expect(options).toContain('Jordan Patel');
-  expect(options).not.toContain('Riley Chen'); // the current owner is not offered
-  expect(options).not.toContain('Avery Admin'); // outside the manager's team
-  await owner.getByLabel('New owner').selectOption({ label: 'Jordan Patel' });
+  expect(options).toContain('Black Widow');
+  expect(options).not.toContain('Spider-Man'); // the current owner is not offered
+  expect(options).not.toContain('Tony Stark'); // outside the manager's team
+  await owner.getByLabel('New owner').selectOption({ label: 'Black Widow' });
   await owner.getByRole('button', { name: 'Change owner' }).click();
-  await expect(page.getByText('Owner Jordan Patel')).toBeVisible();
+  await expect(page.getByText('Owner Black Widow')).toBeVisible();
   await page.reload();
-  await expect(page.getByText('Owner Jordan Patel')).toBeVisible();
-  const event = timeline(page).getByRole('listitem').filter({ hasText: 'Deal owner changed from Riley Chen to Jordan Patel' });
+  await expect(page.getByText('Owner Black Widow')).toBeVisible();
+  const event = timeline(page).getByRole('listitem').filter({ hasText: 'Deal owner changed from Spider-Man to Black Widow' });
   await expect(event).toBeVisible();
-  await expect(event).toContainText('Morgan Lee'); // who did it
+  await expect(event).toContainText('Captain America'); // who did it
   // The server refuses a target outside the team even when the request is forged.
-  const admin = (await apiCall(page, 'GET', '/users')).json.find((u: { fullName: string }) => u.fullName === 'Avery Admin');
+  const admin = (await apiCall(page, 'GET', '/users')).json.find((u: { fullName: string }) => u.fullName === 'Tony Stark');
   const forged = await apiCall(page, 'POST', `/deals/${ids.deal}/owner`, { ownerId: admin.id });
   expect(forged.status).toBe(403);
   expect(forged.json.code).toBe('REASSIGN_TARGET_OUT_OF_SCOPE');
@@ -284,9 +284,9 @@ test('manager reassigns a deal and a company inside their team; the timeline sho
   await page.goto(`/companies/${ids.company}`);
   await page.getByRole('button', { name: 'Change owner' }).click();
   owner = dialog(page, 'Change company owner');
-  await owner.getByLabel('New owner').selectOption({ label: 'Jordan Patel' });
+  await owner.getByLabel('New owner').selectOption({ label: 'Black Widow' });
   await owner.getByRole('button', { name: 'Change owner' }).click();
-  await expect(card(page, 'Details')).toContainText('Jordan Patel');
-  await expect(timeline(page).getByText('Company owner changed from Riley Chen to Jordan Patel')).toBeVisible();
-  expect((await apiCall(page, 'GET', `/companies/${ids.company}`)).json.owner.fullName).toBe('Jordan Patel');
+  await expect(card(page, 'Details')).toContainText('Black Widow');
+  await expect(timeline(page).getByText('Company owner changed from Spider-Man to Black Widow')).toBeVisible();
+  expect((await apiCall(page, 'GET', `/companies/${ids.company}`)).json.owner.fullName).toBe('Black Widow');
 });

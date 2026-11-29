@@ -24,7 +24,10 @@ test('one proposal, four people — admin, salesperson, customer, manager', asyn
   await page.goto('/templates');
   await expect(page.getByRole('heading', { name: 'Proposal templates', level: 1 })).toBeVisible();
   await shot(page, 'admin-templates-shelf', 3);
-  await page.getByRole('link', { name: 'Services proposal' }).click();
+  await page
+    .getByRole('link', { name: /services proposal/i })
+    .first()
+    .click();
   await expect(page.getByRole('button', { name: 'Save draft' })).toBeVisible();
   await shot(page, 'admin-template-editor', 3); // the reusable blank form + versions
 
@@ -39,7 +42,7 @@ test('one proposal, four people — admin, salesperson, customer, manager', asyn
   const companyId = (await j(await api.post('/companies', { name: `Demo Customer ${stamp}`, domain: `demo-${stamp}.example` }))).id;
   const contactId = (await j(await api.post('/contacts', { firstName: 'Dana', lastName: `Buyer${stamp}`, email: `dana@demo-${stamp}.example`, companyId }))).id;
   const deal = await j(await api.post('/deals', { name: `Demo Deal ${stamp}`, companyId, amount: '12000', contactIds: [contactId] }));
-  const template = (await j(await api.get('/templates'))).find((t: { name: string; published: boolean }) => t.name === 'Services proposal' && t.published);
+  const template = (await j(await api.get('/templates'))).find((t: { name: string; published: boolean }) => /services proposal/i.test(t.name) && t.published);
   const proposal = await j(await api.post(`/deals/${deal.id}/proposals`, { templateId: template.id }));
   const pv = await j(await api.get(`/proposals/${proposal.id}`));
   const content = {

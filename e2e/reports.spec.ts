@@ -71,13 +71,13 @@ test.describe.configure({ mode: 'serial' });
 test('salesperson: filters change the figures, only own data is visible, CSV matches the screen', async ({ page, browser }) => {
   // Another salesperson (same team) logs a call on the same day — Riley must never see it.
   await as(browser, 'jordan@northwind.example', async (p) => {
-    jordanBefore = await ownActivity(p, 'Jordan Patel');
+    jordanBefore = await ownActivity(p, 'Black Widow');
     const { dealId } = await createDeal(p, 'Jordan', '900.00');
     await logActivity(p, 'call', dealId);
   });
 
   await login(page, 'riley@northwind.example');
-  rileyBefore = await ownActivity(page, 'Riley Chen');
+  rileyBefore = await ownActivity(page, 'Spider-Man');
   const wonBefore = Number((await apiCall(page, 'GET', '/reports/overview')).json.wonLost.wonValue);
   const { companyId, dealId } = await createDeal(page, 'Riley', '1500.00');
   await logActivity(page, 'call', dealId);
@@ -86,7 +86,7 @@ test('salesperson: filters change the figures, only own data is visible, CSV mat
   const won = await apiCall(page, 'POST', '/deals', { name: `E2E Report Won ${stamp}`, companyId, amount: `${WON_AMOUNT}.00` });
   expect(won.status).toBe(201);
   expect((await apiCall(page, 'POST', `/deals/${won.json.id}/won`, {})).status).toBe(200);
-  jordanId = (await apiCall(page, 'GET', '/users')).json.find((u: { fullName: string }) => u.fullName === 'Jordan Patel').id;
+  jordanId = (await apiCall(page, 'GET', '/users')).json.find((u: { fullName: string }) => u.fullName === 'Black Widow').id;
 
   // ── Default view (last 90 days): own scope, no team / owner filters, the deal just won is in the figures ──
   await page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: 'Reports', exact: true }).click();
@@ -95,13 +95,13 @@ test('salesperson: filters change the figures, only own data is visible, CSV mat
   await expect(page.getByLabel('Owner', { exact: true })).toHaveCount(0);
   await expect(page.getByLabel('Team', { exact: true })).toHaveCount(0);
   await expect(card(page, 'Rep performance').locator('tbody tr')).toHaveCount(1);
-  await expect(rowOf(page, 'Rep performance', 'Riley Chen')).toBeVisible();
+  await expect(rowOf(page, 'Rep performance', 'Spider-Man')).toBeVisible();
   const wonKpi = page.getByTestId('kpi-won-revenue');
   await expect(wonKpi).toHaveText(/^\$[\d,]+\.\d{2}$/);
   const wonLast90 = moneyOf(await wonKpi.textContent());
   expect(wonLast90).toBeGreaterThanOrEqual(wonBefore + WON_AMOUNT);
   expect(wonLast90).toBe(Number((await apiCall(page, 'GET', '/reports/overview')).json.wonLost.wonValue));
-  const repRow = await cells(page, 'Rep performance', 'Riley Chen');
+  const repRow = await cells(page, 'Rep performance', 'Spider-Man');
   expect(moneyOf(repRow[5] ?? '')).toBe(wonLast90); // own row = own total
   await page.screenshot({ path: 'test-results/screens/reports-salesperson.png', fullPage: true });
 
@@ -114,15 +114,15 @@ test('salesperson: filters change the figures, only own data is visible, CSV mat
   await expect(page.getByText(new RegExp(`Your own performance · ${DAY} to ${DAY}`))).toBeVisible();
   await expect(wonKpi).toHaveText('$0.00'); // nothing was closed on that day years ago
   await expect(page.getByTestId('kpi-win-rate')).toHaveText('—');
-  expect(await cells(page, 'Activity per rep', 'Riley Chen')).toEqual([
-    'Riley Chen',
+  expect(await cells(page, 'Activity per rep', 'Spider-Man')).toEqual([
+    'Spider-Man',
     String(rileyBefore.calls + 2),
     String(rileyBefore.meetings + 1),
     String(rileyBefore.notes),
     String(rileyBefore.tasksCompleted),
   ]);
   await expect(card(page, 'Activity per rep').locator('tbody tr')).toHaveCount(1);
-  await expect(page.getByText('Jordan Patel')).toHaveCount(0);
+  await expect(page.getByText('Black Widow')).toHaveCount(0);
   await expect(page.getByText(`E2E Report Deal Jordan ${stamp}`)).toHaveCount(0);
 
   // The filter lives in the address bar and survives a reload.
@@ -130,7 +130,7 @@ test('salesperson: filters change the figures, only own data is visible, CSV mat
   await page.reload();
   await expect(page.getByLabel('From', { exact: true })).toHaveValue(DAY);
   await expect(page.getByLabel('To', { exact: true })).toHaveValue(DAY);
-  await expect(rowOf(page, 'Activity per rep', 'Riley Chen')).toBeVisible();
+  await expect(rowOf(page, 'Activity per rep', 'Spider-Man')).toBeVisible();
 
   // ── CSV download: same rows as the screen, with a UTF-8 byte-order mark ──
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export activity per rep as CSV' }).click()]);
@@ -138,7 +138,7 @@ test('salesperson: filters change the figures, only own data is visible, CSV mat
   const bytes = readFileSync(await download.path());
   expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
   expect(bytes.subarray(3).toString('utf8')).toBe(
-    `Rep,Calls,Meetings,Notes,Tasks completed\r\nRiley Chen,${rileyBefore.calls + 2},${rileyBefore.meetings + 1},${rileyBefore.notes},${rileyBefore.tasksCompleted}\r\n`,
+    `Rep,Calls,Meetings,Notes,Tasks completed\r\nSpider-Man,${rileyBefore.calls + 2},${rileyBefore.meetings + 1},${rileyBefore.notes},${rileyBefore.tasksCompleted}\r\n`,
   );
   await expect(page.getByText('CSV downloaded')).toBeVisible();
 
@@ -151,7 +151,7 @@ test('salesperson: filters change the figures, only own data is visible, CSV mat
   // ── Asking for another owner's report is refused — on the screen, in the API and in the export ──
   await page.goto(`/reports?${RANGE}&ownerId=${jordanId}`);
   await expect(page.getByRole('alert').filter({ hasText: 'You can only see reports for people in your own reporting scope' })).toBeVisible();
-  await expect(page.getByText('Jordan Patel')).toHaveCount(0);
+  await expect(page.getByText('Black Widow')).toHaveCount(0);
   await expect(card(page, 'Activity per rep')).toHaveCount(0);
   expect((await apiCall(page, 'GET', `/reports/overview?${RANGE}&ownerId=${jordanId}`)).status).toBe(403);
   const exportStatus = await page.evaluate(async (qs) => (await fetch(`/api/v1/reports/export/activity.csv?${qs}`)).status, `${RANGE}&ownerId=${jordanId}`);
@@ -162,30 +162,30 @@ test('sales manager: sees the team and can narrow the report to one rep', async 
   await login(page, 'morgan@northwind.example');
   await page.goto(`/reports?${RANGE}`);
   await expect(page.getByText(new RegExp(`Your team · ${DAY} to ${DAY}`))).toBeVisible();
-  const riley = ['Riley Chen', String(rileyBefore.calls + 2), String(rileyBefore.meetings + 1), String(rileyBefore.notes), String(rileyBefore.tasksCompleted)];
+  const riley = ['Spider-Man', String(rileyBefore.calls + 2), String(rileyBefore.meetings + 1), String(rileyBefore.notes), String(rileyBefore.tasksCompleted)];
   const jordan = [
-    'Jordan Patel',
+    'Black Widow',
     String(jordanBefore.calls + 1),
     String(jordanBefore.meetings),
     String(jordanBefore.notes),
     String(jordanBefore.tasksCompleted),
   ];
-  expect(await cells(page, 'Activity per rep', 'Riley Chen')).toEqual(riley);
-  expect(await cells(page, 'Activity per rep', 'Jordan Patel')).toEqual(jordan);
+  expect(await cells(page, 'Activity per rep', 'Spider-Man')).toEqual(riley);
+  expect(await cells(page, 'Activity per rep', 'Black Widow')).toEqual(jordan);
 
   // Owner filter → only that rep, everywhere on the page.
-  await page.getByLabel('Owner', { exact: true }).selectOption({ label: 'Jordan Patel' });
-  await expect(rowOf(page, 'Activity per rep', 'Riley Chen')).toHaveCount(0);
-  expect(await cells(page, 'Activity per rep', 'Jordan Patel')).toEqual(jordan);
-  await expect(card(page, 'Rep performance').locator('tbody tr').filter({ hasText: 'Riley Chen' })).toHaveCount(0);
+  await page.getByLabel('Owner', { exact: true }).selectOption({ label: 'Black Widow' });
+  await expect(rowOf(page, 'Activity per rep', 'Spider-Man')).toHaveCount(0);
+  expect(await cells(page, 'Activity per rep', 'Black Widow')).toEqual(jordan);
+  await expect(card(page, 'Rep performance').locator('tbody tr').filter({ hasText: 'Spider-Man' })).toHaveCount(0);
   expect(new URL(page.url()).searchParams.get('ownerId')).toBe(jordanId);
 
   // Team filter → the members of that team again.
   await page.getByLabel('Owner', { exact: true }).selectOption({ label: 'Everyone in your scope' });
   await page.getByLabel('Team', { exact: true }).selectOption({ label: 'Enterprise East' });
-  await expect(rowOf(page, 'Activity per rep', 'Riley Chen')).toBeVisible();
-  expect(await cells(page, 'Activity per rep', 'Riley Chen')).toEqual(riley);
-  expect(await cells(page, 'Activity per rep', 'Jordan Patel')).toEqual(jordan);
+  await expect(rowOf(page, 'Activity per rep', 'Spider-Man')).toBeVisible();
+  expect(await cells(page, 'Activity per rep', 'Spider-Man')).toEqual(riley);
+  expect(await cells(page, 'Activity per rep', 'Black Widow')).toEqual(jordan);
   await page.screenshot({ path: 'test-results/screens/reports-manager.png', fullPage: true });
 
   // The manager's export of the same view contains both reps.

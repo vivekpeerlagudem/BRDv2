@@ -275,7 +275,7 @@ test('validity date, link expiry, version comparison and copy to another deal', 
 
   // ── 4. Copy to another deal (BR-PRP-010) ─────────────────────────────────────────────────────────────────────────
   await page.getByRole('button', { name: 'Copy to another opportunity…' }).click();
-  const copy = dialog(page, 'Copy to another deal');
+  const copy = dialog(page, 'Copy to another opportunity');
   // Another owner's deal is not offered…
   await copy.getByLabel('Find an opportunity').fill(jordanDeal);
   await expect(copy.getByText('No matching opportunities')).toBeVisible();

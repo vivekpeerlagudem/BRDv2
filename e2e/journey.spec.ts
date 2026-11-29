@@ -35,7 +35,10 @@ test('salesperson takes a deal from first contact to Closed Won', async ({ page,
   await contactDialog.getByLabel('First name').fill('Erin');
   await contactDialog.getByLabel('Last name').fill(`Buyer${stamp}`);
   await contactDialog.getByLabel('Email').fill(contactEmail);
-  await contactDialog.getByLabel('Company').selectOption({ label: company });
+  // The company field is a type-ahead: type, then pick the existing company from the matches.
+  await contactDialog.getByLabel('Company', { exact: true }).fill(company);
+  await contactDialog.getByRole('button', { name: new RegExp(company) }).click();
+  await expect(contactDialog.getByText('Linked to an existing company.')).toBeVisible();
   await page.getByRole('button', { name: 'Create person' }).click();
   await expect(page.getByRole('cell', { name: contactEmail })).toBeVisible();
 

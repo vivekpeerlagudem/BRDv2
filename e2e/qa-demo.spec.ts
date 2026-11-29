@@ -23,7 +23,10 @@ test('A. Template versioning — admin edits a template and publishes a new vers
   await expect(page.getByRole('heading', { name: 'Proposal templates', level: 1 })).toBeVisible();
   await shot(page, 'templates-list', 2);
 
-  await page.getByRole('link', { name: 'Services proposal' }).click();
+  await page
+    .getByRole('link', { name: /services proposal/i })
+    .first()
+    .click();
   await expect(page.getByRole('button', { name: 'Save draft' })).toBeVisible();
   const versionsBefore = Number((await page.getByText(/version\(s\)/).textContent())?.match(/(\d+) version/)?.[1] ?? '0');
   await shot(page, 'template-editor', 3);
@@ -41,7 +44,10 @@ test('A. Template versioning — admin edits a template and publishes a new vers
   await page.waitForTimeout(500);
   // Re-open to show the version count increased.
   await page.goto('/templates');
-  await page.getByRole('link', { name: 'Services proposal' }).click();
+  await page
+    .getByRole('link', { name: /services proposal/i })
+    .first()
+    .click();
   await expect(page.getByText(new RegExp(`${versionsBefore + 1} version`))).toBeVisible();
   await shot(page, 'template-new-version', 3);
 });
@@ -59,7 +65,7 @@ test('B. E-signature inside the CRM — request, sign and complete (built-in sim
   const contactId = (await json(await post('/contacts', { firstName: 'Erin', lastName: `Signer${stamp}`, email: `erin@e2e-sign-${stamp}.example`, companyId })))
     .id;
   const deal = await json(await post('/deals', { name: `E2E Sign Deal ${stamp}`, companyId, amount: '12000', contactIds: [contactId] }));
-  const template = (await json(await get('/templates'))).find((t: { name: string; published: boolean }) => t.name === 'Services proposal' && t.published);
+  const template = (await json(await get('/templates'))).find((t: { name: string; published: boolean }) => /services proposal/i.test(t.name) && t.published);
   const proposal = await json(await post(`/deals/${deal.id}/proposals`, { templateId: template.id }));
   const p = await json(await get(`/proposals/${proposal.id}`));
   const content = {
