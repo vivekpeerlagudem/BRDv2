@@ -554,7 +554,7 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
       emit({ event: 'reset', data: {} });
       const note: AiMessage = {
         role: 'user',
-        content: [{ type: 'text', text: 'Your answer was cut off. Give the complete answer again, shorter: the key facts only. ' + REPLY_ONLY }],
+        content: [{ type: 'text', text: `Your answer was cut off. Give the complete answer again, shorter: the key facts only. ${REPLY_ONLY}` }],
       };
       messages.push(note);
       newMessages.push(note);

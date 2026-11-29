@@ -259,7 +259,7 @@ describe.skipIf(!hasTestDb())('Copilot chat, read-only (PostgreSQL integration)'
     kit.ai.enqueueConverse(
       { toolCalls: [{ name: 'deal_risks', input: {} }] },
       (req) => {
-        const risks = JSON.parse((req.messages.at(-1)?.content[0] as { content: string }).content);
+        const risks = JSON.parse((req.messages.at(-1)?.content[0] as { content: string } | undefined)?.content ?? '{}');
         return { toolCalls: [{ name: 'create_task', input: { related: risks.rows[0].ref, title: 'Follow up on the stalled deal', due: '2026-11-20' } }] };
       },
       { text: 'Done: I created a follow-up task.' },
