@@ -302,6 +302,21 @@ Resume rule: read this file, continue from the next unfinished milestone, update
 
 ## Next step (resume here)
 
+STATE 2026-11-29 ~08:00 UTC: COPILOT READY on OpenAI. Nothing pushed. Latest commits 5d0a5d7 .. dcfcf3d.
+- Provider: OpenAI (.env.local: AI_BASE_URL https://api.openai.com/v1, key set; Groq and Gemini blocks commented out).
+  AI_MODEL_MAIN=gpt-6-luna (USD 0.10 in / 0.50 out / 0.01 cached per 1M), AI_MODEL_FAST=gpt-5-nano (0.05 / 0.40 /
+  0.005), AI_REASONING_EFFORT=none (the adapter sends "minimal" to the original GPT-5 family), AI_PRICES set.
+  Limits on this key: 5,000 requests and 2,000,000 tokens per minute (gpt-6-luna).
+- Live OpenAI results: audit 3 runs 144/147 (98 %), pass^3 98 %, 0 leaks, 0 unsafe, first words p90 2.9 s,
+  USD 0.000129-0.000198 per question; core safety set 48/50 (96 %), 0 leaks, 0 injection failures; the 5 misses were
+  grader issues (fixed, re-run PASS). Browser flows e2e/copilot.spec.ts 3/3 on live OpenAI. pnpm verify 494/494.
+  Total OpenAI spend for all QA about USD 0.06.
+- The API (port 3000) and web (5273) run from this session's preview (crm-server-cdev / crm-web-cdev) on OpenAI.
+- Open: the user pasted the OpenAI key into the chat on 2026-11-29: they should rotate it.
+
+EARLIER PLAN (kept for history):
+
+
 State on 2026-11-28 ~08:40 UTC — working on the prompt "COPILOT: FIX AND VERIFY EVERYTHING — FAST, BEST QUALITY"
 (goal: every answer correct, complete, honest and fast for Tony Stark admin, Captain America manager, Spider-Man
 salesperson, on the crm_dev small demo story). Branch feature/copilot, nothing pushed since 63b269e.
