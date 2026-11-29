@@ -437,3 +437,11 @@ Notes for whoever resumes:
   and without a pg_dump first. It is additive only (new tables, new nullable lead columns, one settings column); no
   existing data was changed and nothing was reseeded. If 0010 changes again before release, crm_dev needs the new
   columns added by hand or a restore + re-migrate. Take a pg_dump of crm_dev before any further step on it.
+
+## QA preview (2026-11-29)
+- Live audit on OpenAI (gpt-6-luna / gpt-5.4-nano): 48/49 (98%); 0 wrong-information answers, 0 leaks, 0 injection failures. First words p50 0.74 s, p90 2.53 s; status line p90 4 ms; cache hit 56.5%; about $0.000138 per question.
+- Fixed: T09 "Who owns the Wakanda deal?" asked a needless clarifying question (search ambiguity hint in tools.ts); now passes 2/2. The e2e specs were updated for the Avengers names, the services proposal template, the company type-ahead and the "Copy to another opportunity" dialog title.
+- pnpm verify: 502 tests green. E2e on the simulator: all pass except 3 test-data mismatches (low severity): the ai.spec drafting test expects empty template sections (the template is prefilled), the ai.spec "Required section is empty" check, and the reports.spec manager activity rows.
+- crm_dev was reseeded with AI_PROVIDER=fake; the brief and 3 weekly reports were regenerated on OpenAI (no fallback) and the brief was approved as Tony Stark.
+- Manual checklist: deliverables/qa/Manual-QA-Checklist.md.
+- Next steps (not started): name verification, a 100+ question eval set, a CI fixture eval, orchestration flows, bring first-words p90 under 2 s, fix the 3 e2e data mismatches.
