@@ -102,6 +102,14 @@ const STOP: Record<string, AiStopReason> = {
   content_filter: 'refusal',
 };
 
+/**
+ * OpenAI's newer models (gpt-5.4 and later, gpt-6) accept function tools on chat completions only with reasoning
+ * effort "none"; the original GPT-5 family (gpt-5, gpt-5-mini, gpt-5-nano) has no "none" and takes "minimal" instead.
+ */
+export function effortFor(model: string, configured: string): string {
+  return configured === 'none' && /^gpt-5(?:-mini|-nano)?(?:-\d{4}-\d{2}-\d{2})?$/.test(model) ? 'minimal' : configured;
+}
+
 const BACKSLASH = String.fromCharCode(92);
 /**
  * Several JSON objects run together ('{"ref":"C1"}{"ref":"D1"}'): some OpenAI-compatible endpoints (Gemini's) merge
@@ -348,7 +356,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
     // OpenAI's own API takes max_completion_tokens; the compatible endpoints take max_tokens.
     if (/api\.openai\.com/.test(this.baseUrl)) body.max_completion_tokens = maxTokens;
     else body.max_tokens = maxTokens;
-    if (this.reasoningEffort) body.reasoning_effort = this.reasoningEffort;
+    if (this.reasoningEffort) body.reasoning_effort = effortFor(model, this.reasoningEffort);
     return body;
   }
 

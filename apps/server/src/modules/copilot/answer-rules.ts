@@ -202,7 +202,8 @@ const LABEL_GROUPS: { label: string; inAnswer: RegExp; inResults: RegExp }[] = [
   {
     label: 'past close date',
     inAnswer: /past (?:its |their |the )?(?:expected )?close date|\boverdue\b/i,
-    inResults: /overdue|past_close_date|pastCloseDate/i,
+    // The flag name, or the same words in a finding ("Deals past their expected close date rose from 0 to 1").
+    inResults: /overdue|past_close_date|pastCloseDate|past (?:its |their |the )?(?:expected )?close date/i,
   },
   { label: 'proposal not viewed', inAnswer: /not (?:been )?viewed|unviewed|no views?\b/i, inResults: /unviewed|notViewed|sentNotViewed|"views":0|not viewed/i },
   { label: 'escalated', inAnswer: /\bescalat/i, inResults: /escalat/i },

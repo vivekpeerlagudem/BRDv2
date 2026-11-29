@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { AnthropicAiProvider, type AnthropicMessagesClient } from './anthropic.ts';
 import { MockAiProvider } from './mock-ai.ts';
-import { type FetchLike, OpenAiCompatibleProvider, parseResetMs, simplifySchema, splitJsonObjects, toWireMessages } from './openai-compatible.ts';
+import { effortFor, type FetchLike, OpenAiCompatibleProvider, parseResetMs, simplifySchema, splitJsonObjects, toWireMessages } from './openai-compatible.ts';
 import type { AiConverseRequest, AiMessage } from './ports.ts';
 
 const KEY = 'test-key-not-real-0123456789';
@@ -534,5 +534,15 @@ describe('Mock provider: converse', () => {
     const { AiProviderError } = await import('./ports.ts');
     mock.enqueueConverse(new AiProviderError('overloaded', 'busy'));
     await expect(mock.converse(request())).rejects.toMatchObject({ kind: 'overloaded' });
+  });
+});
+
+describe('reasoning effort per OpenAI model family', () => {
+  it('sends "minimal" instead of "none" to the original GPT-5 family only', () => {
+    expect(effortFor('gpt-5-nano', 'none')).toBe('minimal');
+    expect(effortFor('gpt-5-mini-2025-08-07', 'none')).toBe('minimal');
+    expect(effortFor('gpt-6-luna', 'none')).toBe('none');
+    expect(effortFor('gpt-5.6-luna', 'none')).toBe('none');
+    expect(effortFor('gpt-5-nano', 'low')).toBe('low');
   });
 });

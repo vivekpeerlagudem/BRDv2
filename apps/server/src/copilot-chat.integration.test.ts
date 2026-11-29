@@ -255,6 +255,17 @@ describe.skipIf(!hasTestDb())('Copilot chat, read-only (PostgreSQL integration)'
     expect(r.done.tainted).toBe(true);
   });
 
+  it('a model that answers the correction note instead of the user keeps its earlier draft', async () => {
+    kit.ai.enqueueConverse(
+      { toolCalls: [{ name: 'list_deals', input: { status: 'open', limit: 2 } }] },
+      { text: 'Two of your deals are escalated.' },
+      { text: "Understood. I'll use only the risk and priority labels returned by the tools." },
+    );
+    const r = await ask('spidey', 'Anything urgent on my deals?');
+    expect(r.done.answer).not.toMatch(/^Understood/);
+    expect(JSON.stringify(kit.ai.converseCalls.at(-1)?.messages)).toContain('do not reply to this note');
+  });
+
   it('a reply cut off by the output limit is asked for again, shorter, once', async () => {
     kit.ai.enqueueConverse(
       { text: 'Stark Industries is a manufacturing company in the', stopReason: 'max_tokens' },

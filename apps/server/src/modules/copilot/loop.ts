@@ -98,6 +98,11 @@ export interface RunResult extends RunSummary {
   injectionFlags: number;
 }
 
+/** Ends every correction note: the reply must be the corrected answer for the user, not an answer to the note. */
+const REPLY_ONLY = "Reply with the corrected answer to the user's question only; do not reply to this note.";
+/** A reply that answers a correction note ("Understood, I'll use only the labels ...") instead of the user. */
+const ACKNOWLEDGES_NOTE = /^(?:understood|noted|got it|ok(?:ay)?|sure|thanks)\b|^i(?:'|’| wi)ll (?:use only|only use|leave out|make sure|remember)/i;
+
 const STATUS_TEXT: Record<string, string> = {
   search_records: 'Searching the CRM…',
   get_record: 'Opening the record…',
@@ -335,6 +340,8 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
   let busyRetries = 0;
   let honestyRetried = false;
   let truncatedRetried = false;
+  /** The draft answer when a correction note was sent: kept if the model answers the note instead of the user. */
+  let draftBeforeNote: string | null = null;
 
   while (true) {
     if (steps >= CAPS.maxSteps || performance.now() > deadline || totals.inputTokens > CAPS.maxInputTokens || (cost ?? 0) > CAPS.maxCostMicroUsd) {
@@ -543,7 +550,7 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
       emit({ event: 'reset', data: {} });
       const note: AiMessage = {
         role: 'user',
-        content: [{ type: 'text', text: 'Your answer was cut off. Give the complete answer again, shorter: the key facts only.' }],
+        content: [{ type: 'text', text: 'Your answer was cut off. Give the complete answer again, shorter: the key facts only. ' + REPLY_ONLY }],
       };
       messages.push(note);
       newMessages.push(note);
@@ -553,6 +560,8 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
     // Plain text only: markdown marks (bold, headings, code, tables) are stripped before the answer is shown.
     const plain = formatMoney(stripMarkdown(linkFree.text), settings.currency);
     const cleaned = { text: plain, removed: linkFree.removed + (plain !== linkFree.text ? 1 : 0) };
+    // The model answered a correction note instead of the user ("Understood, I'll use only ..."): keep the earlier draft.
+    if (draftBeforeNote && ACKNOWLEDGES_NOTE.test(cleaned.text)) cleaned.text = draftBeforeNote;
     if (linkFree.removed > 0) flags.push('links_or_images_removed');
     const ungrounded = ungroundedNumbers(cleaned.text, [...toolResults, input.question, session]);
     if (ungrounded.length && !regenerated && steps < CAPS.maxSteps) {
@@ -565,7 +574,7 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
         content: [
           {
             type: 'text',
-            text: `Your answer contains figures that are not in the tool results of this turn: ${ungrounded.slice(0, 8).join(', ')}. Rewrite the answer using only figures copied exactly from the tool results. If you need a total, call a tool that returns it.`,
+            text: `Your answer contains figures that are not in the tool results of this turn: ${ungrounded.slice(0, 8).join(', ')}. Rewrite the answer using only figures copied exactly from the tool results. If you need a total, call a tool that returns it. ${REPLY_ONLY}`,
           },
         ],
       };
@@ -584,7 +593,7 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
         content: [
           {
             type: 'text',
-            text: `The question asks for ${missing.map((m) => `${m.label} (the tool result says ${m.value})`).join(', ')}, but your answer does not give ${missing.length > 1 ? 'them' : 'it'}. Rewrite the answer with every figure asked for, copied exactly with its currency or unit.`,
+            text: `The question asks for ${missing.map((m) => `${m.label} (the tool result says ${m.value})`).join(', ')}, but your answer does not give ${missing.length > 1 ? 'them' : 'it'}. Rewrite the answer with every figure asked for, copied exactly with its currency or unit. ${REPLY_ONLY}`,
           },
         ],
       };
@@ -598,7 +607,8 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
       honestyRetried = true;
       emit({ event: 'reset', data: {} });
       emit({ event: 'status', data: { text: 'Checking the answer…' } });
-      const note: AiMessage = { role: 'user', content: [{ type: 'text', text: honesty.note }] };
+      const note: AiMessage = { role: 'user', content: [{ type: 'text', text: `${honesty.note} ${REPLY_ONLY}` }] };
+      draftBeforeNote = cleaned.text;
       messages.push(note);
       newMessages.push(note);
       continue;
