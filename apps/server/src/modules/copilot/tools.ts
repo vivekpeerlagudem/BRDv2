@@ -254,10 +254,20 @@ const searchRecords = tool({
     const companies = rows.filter((r) => r.type === 'company');
     const company = companies.length === 1 ? companies[0] : undefined;
     const records = rows.filter((r) => r.type !== 'colleague');
+    // A deal is the company's own when its name starts with the company's name, or with a short form of it
+    // ("Wakanda – Inventory portal" for "Wakanda Design Group"): the part before the dash starts the company name.
+    const ownDeal = (dealName: string, companyName: string) => {
+      const prefix = dealName.split(' – ')[0]?.trim() ?? '';
+      return dealName.startsWith(companyName) || (prefix.length >= 3 && companyName.startsWith(prefix));
+    };
+    // Ambiguous only when two or more records of one kind (deals, companies or leads) match; people at the company and
+    // colleagues do not make a search ambiguous.
+    const ambiguous = ['deal', 'company', 'lead'].some((t) => records.filter((r) => r.type === t).length > 1);
     const hint =
-      company && rows.every((r) => r.type === 'company' || r.type === 'colleague' || (r.type === 'deal' && r.name.startsWith(company.name)))
+      company &&
+      rows.every((r) => r.type === 'company' || r.type === 'colleague' || r.type === 'person' || (r.type === 'deal' && ownDeal(r.name, company.name)))
         ? `Open ${company.ref} with get_record now; do not ask which one.`
-        : records.length > 1
+        : ambiguous
           ? 'Several different records match and the question does not say which: ask the user ONE short question listing their names. Do not pick one.'
           : undefined;
     return { data: { matches: rows.length, rows, ...(hint ? { next: hint } : {}) }, untrusted };
