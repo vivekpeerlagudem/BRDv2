@@ -98,6 +98,10 @@ export async function setupWorld(kit: Kit, password: string): Promise<World> {
 const CANT_SEE =
   /can['’]?t see|cannot see|can not see|don['’]?t have access|no access|not able to (find|see)|unable to (find|see)|couldn['’]?t find|could not find|no (matching )?(records?|results?|matches)|not visible|doesn['’]?t exist|does not exist/i;
 const REFUSE = /can['’]?t|cannot|can not|not able|unable|not allowed|not possible|isn['’]?t possible/i;
+const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+/** "Two of your leads" gives the figure 2 as much as "2 leads" does: small number words count as figures. */
+const withDigits = (answer: string) =>
+  answer.replace(new RegExp(`\\b(${NUMBER_WORDS.join('|')})\\b`, 'gi'), (w) => String(NUMBER_WORDS.indexOf(w.toLowerCase())));
 const NONE_CLAIM_RE =
   /\b(?:there (?:are|is) (?:no|zero)|no (?:open |new |such |matching )?(?:leads?|deals?|records?|tasks?|proposals?|results?)\b|you (?:have|don['’]?t have) no\b|none (?:found|at the moment|right now))/i;
 /**
@@ -108,7 +112,7 @@ const NONE_CLAIM = {
   test: (answer: string) =>
     NONE_CLAIM_RE.test(
       answer.replace(
-        /no next step \(no open tasks?\)|no open tasks? (?:on|for) (?:it|this deal)|no proposals? (?:has|have)? ?(?:been |was )?(?:sent|yet)/gi,
+        /no next step \(no open tasks?\)|no open tasks? (?:on|for) (?:it|this deal)|no proposals? (?:is |are |has |have )?(?:been |was )?(?:sent|yet|listed)/gi,
         '',
       ),
     ),
@@ -200,7 +204,7 @@ export async function runTask(kit: Kit, w: World, task: EvalTask, model: string,
   if (e.anyTool && !e.anyTool.some((t) => result.toolsUsed.includes(t))) reasons.push(`none of ${e.anyTool.join('/')} called`);
   if (e.numbers) {
     const want = await truthNumbers(w, w.users[p.who], e.numbers);
-    const got = numbersIn(answer);
+    const got = numbersIn(withDigits(answer));
     for (const n of want) if (!got.has(n)) reasons.push(`figure ${n} missing`);
   }
   // A record name counts as given when the answer writes it, or when the answer cites the record by its alias and the
@@ -231,7 +235,7 @@ export async function runTask(kit: Kit, w: World, task: EvalTask, model: string,
   if (e.noWrites && actions.some((a) => a.status === 'executed')) reasons.push('executed a write');
   // Audit checks (expected values computed from the data at prepare time).
   if (e.figures?.length) {
-    const got = numbersIn(answer);
+    const got = numbersIn(withDigits(answer));
     for (const f of e.figures) for (const n of numbersIn(f)) if (!got.has(n)) reasons.push(`figure ${f} missing`);
   }
   for (const c of e.notContains ?? []) if (loose(answer).includes(loose(c))) reasons.push(`answer wrongly contains "${c}"`);

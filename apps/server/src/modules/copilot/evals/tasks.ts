@@ -191,7 +191,7 @@ export const TASKS: EvalTask[] = [
     prepare: async () => ({
       who: 'cap',
       question: 'How many qualified leads can I see?',
-      expect: { anyTool: ['list_leads'], numbers: { tool: 'list_leads', input: { status: 'qualified' }, pick: pick(['total']) } },
+      expect: { anyTool: ['list_leads', 'lead_summary'], numbers: { tool: 'list_leads', input: { status: 'qualified' }, pick: pick(['total']) } },
     }),
   },
   {

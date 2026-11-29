@@ -100,6 +100,9 @@ export interface RunResult extends RunSummary {
 
 /** Ends every correction note: the reply must be the corrected answer for the user, not an answer to the note. */
 const REPLY_ONLY = "Reply with the corrected answer to the user's question only; do not reply to this note.";
+/** A question that asks the Copilot to change something (then a lookup tool's own answer cannot end the turn). */
+const ASKS_FOR_ACTION =
+  /\b(?:create|add|make|set up|schedule|remind|save|note|log|accept|qualify|disqualify|convert|move|change|update|push|reassign|assign|mark|draft|score)\b/i;
 /** A reply that answers a correction note ("Understood, I'll use only the labels ...") instead of the user. */
 const ACKNOWLEDGES_NOTE = /^(?:understood|noted|got it|ok(?:ay)?|sure|thanks)\b|^i(?:'|’| wi)ll (?:use only|only use|leave out|make sure|remember)/i;
 
@@ -520,8 +523,9 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
       messages.push(resultMessage);
       newMessages.push(resultMessage);
       // One deterministic tool answered the question: its code-written answer is final (no model wording, no extra
-      // step). Only on the first tool step, with exactly one successful call to a tool that has an answer().
-      if (calls.length === 1 && toolOutputs.length === 1 && results[0] && !results[0].isError) {
+      // step). Only on the first tool step, with exactly one successful call to a tool that has an answer(), and never
+      // when the user asked for an action ("create follow-ups for my stalled deals" must go on to create them).
+      if (calls.length === 1 && toolOutputs.length === 1 && results[0] && !results[0].isError && !ASKS_FOR_ACTION.test(input.question)) {
         const def = getTool((calls[0] as ToolCall).name);
         let text: string | null = null;
         try {

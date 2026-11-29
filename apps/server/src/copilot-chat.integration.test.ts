@@ -255,6 +255,20 @@ describe.skipIf(!hasTestDb())('Copilot chat, read-only (PostgreSQL integration)'
     expect(r.done.tainted).toBe(true);
   });
 
+  it('an action request is not ended by a lookup tool that has its own answer (it goes on to act)', async () => {
+    kit.ai.enqueueConverse(
+      { toolCalls: [{ name: 'deal_risks', input: {} }] },
+      (req) => {
+        const risks = JSON.parse((req.messages.at(-1)?.content[0] as { content: string }).content);
+        return { toolCalls: [{ name: 'create_task', input: { related: risks.rows[0].ref, title: 'Follow up on the stalled deal', due: '2026-11-20' } }] };
+      },
+      { text: 'Done: I created a follow-up task.' },
+    );
+    const r = await ask('spidey', 'Create follow-ups for my stalled deals');
+    expect(r.done.flags).not.toContain('answered_by_tool');
+    expect(texts(r.events, 'action').map((e) => e.data.tool)).toContain('create_task');
+  });
+
   it('a model that answers the correction note instead of the user keeps its earlier draft', async () => {
     kit.ai.enqueueConverse(
       { toolCalls: [{ name: 'list_deals', input: { status: 'open', limit: 2 } }] },
