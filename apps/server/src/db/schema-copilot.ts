@@ -95,6 +95,9 @@ export const agentRun = pgTable(
     inputTokens: integer('input_tokens').notNull().default(0),
     outputTokens: integer('output_tokens').notNull().default(0),
     cacheReadTokens: integer('cache_read_tokens').notNull().default(0),
+    cacheWriteTokens: integer('cache_write_tokens').notNull().default(0),
+    /** 'fast:template' · 'fast:phrase' · 'main' (0011). */
+    route: text('route'),
     costMicroUsd: bigint('cost_micro_usd', { mode: 'number' }),
     latencyMs: integer('latency_ms'),
     firstTokenMs: integer('first_token_ms'),
@@ -224,3 +227,14 @@ export const recordScore = pgTable(
   },
   (t) => [primaryKey({ columns: [t.recordType, t.recordId] })],
 );
+
+/** Precomputed role home data (My Day / My Team / Company view) per user (0011). */
+export const copilotHomeCache = pgTable('copilot_home_cache', {
+  userId: uuid('user_id')
+    .primaryKey()
+    .references(() => appUserProfile.userId, { onDelete: 'cascade' }),
+  kind: text('kind').notNull(),
+  data: jsonb('data').$type<Record<string, unknown>>().notNull(),
+  fingerprint: text('fingerprint').notNull(),
+  computedAt: timestamp('computed_at', { withTimezone: true }).notNull().defaultNow(),
+});

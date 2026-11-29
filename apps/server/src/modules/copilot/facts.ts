@@ -57,7 +57,7 @@ function generic(result: Json): string[] {
 }
 
 /** The weekly Sales Brief: the week, the headline figures with last week, and the top findings. */
-function salesBrief(b: Json): string[] {
+export function salesBrief(b: Json): string[] {
   const lines = [`Sales Brief for ${b.weekFrom} to ${b.weekTo} (status ${b.status}):`];
   const metrics = (b.metrics ?? []) as Json[];
   const pick = (re: RegExp) => metrics.find((m) => re.test(String(m.label)));

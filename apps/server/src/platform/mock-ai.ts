@@ -402,6 +402,10 @@ export class MockAiProvider implements AiProvider {
   enqueueConverse(...steps: ScriptedStep[]): void {
     this.converseScript.push(...steps);
   }
+  /** Exact steps still queued: while there are any, the Copilot loop takes no fast path (the test scripts the plan). */
+  scriptedSteps(): number {
+    return this.converseScript.length;
+  }
 
   /** Queue what the next call(s) should do instead of the built-in deterministic answer. */
   enqueue(...items: Scripted[]): void {

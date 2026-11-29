@@ -170,6 +170,8 @@ export interface AiProvider {
   converse(req: AiConverseRequest): Promise<AiConverseResult>;
   /** Configuration status only — never makes a (billable) call. */
   status(): AiProviderStatus;
+  /** Test providers only: model steps scripted exactly for the next calls (the loop then lets the model plan). */
+  scriptedSteps?(): number;
 }
 
 /** One cell of a spreadsheet tab: text, a number, or empty. */

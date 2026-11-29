@@ -9,7 +9,7 @@ import { createKit, hasTestDb, PASSWORD, type SseEvent } from './copilot-test-ki
 import { agentRun, copilotConversation } from './db/schema-copilot.ts';
 import { purgeExpiredConversations } from './modules/copilot/conversations.ts';
 import { CANARIES, INJECTIONS, seedCopilotDemo, seedId } from './modules/copilot/demo-seed.ts';
-import { hasInvisible } from './modules/copilot/text.ts';
+import { hasInvisible, numbersIn } from './modules/copilot/text.ts';
 import { reportOverview, reportQuery } from './modules/reporting.ts';
 import { runScheduledScans } from './modules/workflow.ts';
 import { buildUserActor, schema } from './platform/core.ts';
@@ -349,18 +349,19 @@ describe.skipIf(!hasTestDb())('Copilot chat, read-only (PostgreSQL integration)'
       .filter((e) => e.data.status === 'started')
       .map((e) => e.data.name);
     expect(calls).toEqual(['team_performance']);
-    expect(kit.ai.converseCalls[0]?.tools.map((t) => t.name)).toContain('team_performance');
-    // Independently: the Reports function as the same manager.
+    // A fast path: routing ran the one tool and its code wrote the answer — no model call at all.
+    expect(kit.ai.converseCalls).toHaveLength(0);
+    const [run] = await kit.ctx.db.select().from(agentRun).where(eq(agentRun.id, r.done.runId));
+    expect(run).toMatchObject({ route: 'fast:template', steps: 0 });
+    // Independently: the Reports function as the same manager; every person's figures are in the answer.
     const [capProfile] = await kit.ctx.db.select().from(schema.appUserProfile).where(eq(schema.appUserProfile.fullName, 'Captain America'));
     const cap = (await buildUserActor(kit.ctx.db, capProfile!.userId))!;
     const report = await reportOverview(kit.ctx, cap, reportQuery.parse({}));
     expect(report.pipelineByOwner.length).toBeGreaterThan(0);
-    const lastRequest = kit.ai.converseCalls.at(-1) as AiConverseRequest;
-    const toolResult = lastRequest.messages.flatMap((m) => m.content).find((b) => b.type === 'tool_result') as { content: string };
-    const result = JSON.parse(toolResult.content);
+    const said = numbersIn(r.done.answer);
     for (const o of report.pipelineByOwner) {
-      const row = result.rows.find((x: { name: string }) => x.name === o.owner);
-      expect(row, o.owner).toMatchObject({ openDeals: o.count, pipelineValue: o.value, weightedForecast: o.weighted });
+      expect(r.done.answer, o.owner).toContain(o.owner);
+      for (const n of [String(o.count), o.value, o.weighted]) for (const v of numbersIn(n)) expect(said.has(v), `${o.owner} ${n}`).toBe(true);
     }
     expect(r.done.answer).not.toMatch(/\$\d/);
     expect(r.done.flags).not.toContain('unverified_figures');

@@ -21,6 +21,7 @@ import * as proposals from '../proposals.ts';
 import * as reporting from '../reporting.ts';
 import * as salesBrief from '../sales-brief.ts';
 import * as weeklyReports from '../weekly-reports.ts';
+import { salesBrief as briefLines } from './facts.ts';
 import { PLAYBOOK_NAMES, PLAYBOOKS } from './playbooks.ts';
 import type { ResolvedCopilotSettings } from './settings.ts';
 import { cleanUntrusted, looksLikeInjection, wrapUntrusted } from './text.ts';
@@ -768,6 +769,11 @@ const salesBriefLatest = tool({
         findings: (b.signals ?? []).map((s) => ({ severity: s.severity, kind: s.kind, title: s.title, finding: s.finding })),
       },
     };
+  },
+  // "How did we do this week?": the brief's own headline figures and top findings, written by code.
+  answer(d) {
+    if (d.error) return null;
+    return briefLines(d).join('\n');
   },
 });
 

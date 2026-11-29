@@ -17,6 +17,7 @@ import { DomainError } from '../../platform/errors/domain-error.ts';
 import type { CopilotFeature } from '../../platform/ports.ts';
 import { assertCopilotAllowed } from './budget.ts';
 import { homeCard } from './home.ts';
+import { refreshHomeData } from './home-data.ts';
 import { suggestLeadFields } from './lead-fields.ts';
 import { runAgent } from './loop.ts';
 import { executeTool } from './policy.ts';
@@ -96,6 +97,11 @@ export async function scheduleBackgroundAgents(ctx: AppContext): Promise<{ myDay
 
 /** Event hooks (job runner): triage once per newly assigned record; handoff once per won deal. */
 export async function onCopilotEvent(ctx: AppContext, e: Record<string, unknown>): Promise<void> {
+  // Precompute: the home data of the person an event is about is rebuilt now, so "what's my day" stays instant.
+  if (typeof e.userId === 'string') {
+    const who = await buildUserActor(ctx.db, e.userId);
+    if (who) await refreshHomeData(ctx, who).catch(() => {});
+  }
   if (e.name === 'lead.assigned') {
     const [recordType, recordId] = typeof e.leadId === 'string' ? ['lead', e.leadId] : ['deal', e.dealId as string];
     if (recordId) await enqueueOnce(ctx, 'copilot.triage', `triage:${recordType}:${recordId}`, { recordType, recordId, userId: e.userId });
@@ -220,7 +226,11 @@ export async function runBackgroundJob(ctx: AppContext, queue: Queue, payload: R
 
   const env = await backgroundEnv(ctx, actor, kind, key);
   const run = (name: string, input: Record<string, unknown>) => executeTool(env, { id: crypto.randomUUID(), name, input });
-  if (queue === 'copilot.my_day') await myDayFollowUps(env, run);
+  if (queue === 'copilot.my_day') {
+    await myDayFollowUps(env, run);
+    // Nightly precompute of the user's home card (My Day / My Team / Company view) after the follow-ups are made.
+    await refreshHomeData(ctx, actor);
+  }
   if (queue === 'copilot.handoff') await handoff(env, run, payload.dealId as string);
   if (queue === 'copilot.digest') await digest(env);
   await recordRun(ctx, { kind, trigger: queue, actorId: actor.userId, role: actor.role, status: 'completed', key, env, startedAt });

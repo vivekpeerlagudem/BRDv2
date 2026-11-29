@@ -37,6 +37,8 @@ import { PROMPT_VERSION, sessionBlock, systemPrompt } from './prompt.ts';
 import { loadCopilotSettings, modelFor } from './settings.ts';
 import { cleanAnswer, formatMoney, newNonce, stripMarkdown, ungroundedNumbers } from './text.ts';
 import './summary-tools.ts'; // registers lead_summary, call_list, deal_risks
+import './my-day-tool.ts'; // registers my_day
+import { planFastPath } from './fast-paths.ts';
 import { pickPlaybook, selectTools } from './tool-select.ts';
 import { AliasBook, getTool, notVisible, type RefType, type ToolDef, type ToolEnv, type TurnState, toolSpec, toolsForRole } from './tools.ts';
 
@@ -100,6 +102,23 @@ export interface RunResult extends RunSummary {
   injectionFlags: number;
 }
 
+/** A routed tool step presented to the loop like a model step that proposed these calls (no tokens, no cost). */
+const syntheticStep = (calls: ToolCall[], model: string): AiConverseResult => ({
+  content: calls.map((c) => ({ type: 'tool_call' as const, id: c.id, name: c.name, input: c.input })),
+  stopReason: 'tool_calls',
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  model,
+});
+const parseJson = (text: string): Record<string, unknown> => {
+  try {
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+};
 /** Ends every correction note: the reply must be the corrected answer for the user, not an answer to the note. */
 const REPLY_ONLY = "Reply with the corrected answer to the user's question only; do not reply to this note.";
 /** A question that asks the Copilot to change something (then a lookup tool's own answer cannot end the turn). */
@@ -203,6 +222,8 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
   const readCache = new Map<string, Awaited<ReturnType<typeof executeTool>>>();
   const newMessages: AiMessage[] = [];
   let openAliasName: string | null = null;
+  /** How the run was answered: 'fast:template', 'fast:phrase' or 'main' (stored on agent_run). */
+  let route: string | null = null;
   const usedAliases: string[] = [];
   const lookups = newLookupLog();
 
@@ -230,6 +251,8 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
         inputTokens: totals.inputTokens,
         outputTokens: totals.outputTokens,
         cacheReadTokens: totals.cacheReadTokens,
+        cacheWriteTokens: totals.cacheWriteTokens,
+        route,
         costMicroUsd: cost,
         latencyMs,
         firstTokenMs,
@@ -320,6 +343,17 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
     ? roleTools.filter((t) => input.tools?.includes(t.name))
     : selectTools({ question: input.question, openType: open?.type ?? null, roleTools }).tools;
   const specs = offered.map(toolSpec);
+  // Fast path: routing picks the read tools for a common question; no planning step (fast-paths.ts). Off when a test
+  // scripted the model's exact steps, for explicit tool lists (background jobs) and by COPILOT_FAST_PATHS=false.
+  const fast =
+    (input.kind === 'chat' || input.kind === 'eval') && !input.tools && ctx.config.COPILOT_FAST_PATHS !== 'false' && !((ctx.ai.scriptedSteps?.() ?? 0) > 0)
+      ? planFastPath({ question: input.question, open: openAlias ? { type: openAlias.type, alias: openAlias.alias } : null, tools: roleToolNames })
+      : null;
+  const fastStages = fast ? [...fast.stages] : [];
+  const fastModel = modelFor(ctx, settings, 'fast');
+  /** After a 'phrase' fast path ran its tools: one fast-model step, no tools offered. */
+  let phraseOnly = false;
+  route = fast ? `fast:${fast.mode}` : 'main';
   const playbook = pickPlaybook(input.question, open?.type ?? null);
   const session = sessionBlock({
     playbook,
@@ -356,27 +390,39 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
       if (!answer) answer = 'I reached the limit for one question before finishing. Please ask a narrower question.';
       break;
     }
+    // A fast-path stage: its tool calls run as if the model had proposed them (no model call, no step counted).
+    let synthetic: ToolCall[] | null = null;
+    while (fastStages.length && !synthetic) {
+      const stage = fastStages.shift() as (typeof fastStages)[number];
+      const earlier = toolOutputs.map((o) => ({ name: o.name, data: parseJson(o.content) }));
+      const planned = stage(earlier);
+      if (planned?.length) synthetic = planned.map((c, i) => ({ id: `fast_${toolsUsed.length}_${i}`, name: c.name, input: c.input }));
+    }
+    if (!synthetic && fast && !phraseOnly && toolOutputs.length && fast.mode === 'phrase') phraseOnly = true;
+    // A template path whose tool could not write the answer falls back to the main model with its tools.
+    if (!synthetic && fast?.mode === 'template' && route === 'fast:template' && toolsUsed.length) route = 'main';
     // The last allowed step, or a run that has used up its tool calls, must answer: no tools are offered.
-    const answerOnly = steps === CAPS.maxSteps - 1 || turn.toolCalls >= CAPS.maxToolCalls;
+    const answerOnly = phraseOnly || steps === CAPS.maxSteps - 1 || turn.toolCalls >= CAPS.maxToolCalls;
     try {
       await assertBudget(ctx, settings);
     } catch (error) {
       if (error instanceof DomainError) return stop('blocked', error.code, error.message);
       throw error;
     }
-    steps++;
+    if (!synthetic) steps++;
     let streamed = false;
     let result: AiConverseResult | null = null;
     let failure: AiProviderError | null = null;
     const stepStarted = performance.now();
     let otherRetried = false;
-    for (;;) {
+    if (synthetic) result = syntheticStep(synthetic, model);
+    for (; !synthetic; ) {
       try {
         result = await ctx.ai.converse({
           requestId: randomUUID(),
           ...(input.requestId ? { correlationId: input.requestId } : {}),
           feature,
-          model,
+          model: phraseOnly ? fastModel : model,
           effort: 'low',
           maxTokens: 2000,
           timeoutMs: Math.round(Math.max(5_000, Math.min(ctx.config.AI_TIMEOUT_MS, deadline - performance.now()))),
@@ -415,26 +461,27 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
       }
     }
     const stepCost = result ? costMicroUsd(ctx, result.model, result) : null;
-    await ctx.db.insert(schema.aiUsage).values({
-      feature,
-      provider: ctx.ai.name,
-      model: result?.model ?? model,
-      userId: actor.userId,
-      inputTokens: result?.inputTokens ?? 0,
-      outputTokens: result?.outputTokens ?? 0,
-      cacheReadTokens: result?.cacheReadTokens ?? 0,
-      cacheWriteTokens: result?.cacheWriteTokens ?? 0,
-      outcome: result ? (result.stopReason === 'refusal' ? 'refused' : 'success') : 'error',
-      requestId: runId,
-      correlationId: input.requestId ?? null,
-      providerRequestId: result?.providerRequestId ?? failure?.providerRequestId ?? null,
-      promptVersion: PROMPT_VERSION,
-      latencyMs: Math.round(performance.now() - stepStarted),
-      attempts: 1,
-      costMicroUsd: stepCost,
-      errorCode: result ? null : (failure?.kind ?? 'network'),
-      simulated: ctx.ai.simulated,
-    });
+    if (!synthetic)
+      await ctx.db.insert(schema.aiUsage).values({
+        feature,
+        provider: ctx.ai.name,
+        model: result?.model ?? model,
+        userId: actor.userId,
+        inputTokens: result?.inputTokens ?? 0,
+        outputTokens: result?.outputTokens ?? 0,
+        cacheReadTokens: result?.cacheReadTokens ?? 0,
+        cacheWriteTokens: result?.cacheWriteTokens ?? 0,
+        outcome: result ? (result.stopReason === 'refusal' ? 'refused' : 'success') : 'error',
+        requestId: runId,
+        correlationId: input.requestId ?? null,
+        providerRequestId: result?.providerRequestId ?? failure?.providerRequestId ?? null,
+        promptVersion: PROMPT_VERSION,
+        latencyMs: Math.round(performance.now() - stepStarted),
+        attempts: 1,
+        costMicroUsd: stepCost,
+        errorCode: result ? null : (failure?.kind ?? 'network'),
+        simulated: ctx.ai.simulated,
+      });
     if (!result) {
       ctx.logger.warn({ runId, requestId: input.requestId, kind: failure?.kind, step: steps }, 'copilot model step failed');
       const busy = failure?.kind === 'rate_limited';
