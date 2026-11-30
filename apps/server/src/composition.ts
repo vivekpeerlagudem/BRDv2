@@ -8,6 +8,7 @@ import { CsvOnlyEstimatesSource, GoogleSheetsEstimatesSource } from './platform/
 import { createLogger } from './platform/logging/logger.ts';
 import { MockAiProvider } from './platform/mock-ai.ts';
 import { OpenAiCompatibleProvider } from './platform/openai-compatible.ts';
+import { R2Storage } from './platform/r2-storage.ts';
 import { FileOnlyPublisher, GoogleSheetsPublisher } from './platform/sales-brief-sheets.ts';
 
 /**
@@ -26,7 +27,16 @@ export function buildContext(
     application_name: `sales-crm-${config.PROCESS_ROLE}`,
   });
   const db = createDb(pool);
-  const storage = new LocalFsStorage(config.STORAGE_DIR);
+  const storage =
+    config.STORAGE_DRIVER === 'r2'
+      ? new R2Storage({
+          accountId: config.R2_ACCOUNT_ID ?? '',
+          bucket: config.R2_BUCKET ?? '',
+          accessKeyId: config.R2_ACCESS_KEY_ID ?? '',
+          secretAccessKey: config.R2_SECRET_ACCESS_KEY ?? '',
+          ...(config.R2_ENDPOINT ? { endpoint: config.R2_ENDPOINT } : {}),
+        })
+      : new LocalFsStorage(config.STORAGE_DIR);
   const ctx: AppContext = {
     db,
     config,

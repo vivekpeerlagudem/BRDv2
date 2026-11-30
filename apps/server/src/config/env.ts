@@ -19,6 +19,15 @@ const envSchema = z.object({
   BETTER_AUTH_SECRET: z.string().min(32, 'BETTER_AUTH_SECRET must be at least 32 characters'),
   KEYRING_LOCAL_MASTER_KEY: z.string().regex(/^[0-9a-f]{64}$/, 'KEYRING_LOCAL_MASTER_KEY must be 64 hex characters'),
   STORAGE_DIR: z.string().default('./.data/storage'),
+  /** local = files under STORAGE_DIR (development, a persistent disk). r2 = Cloudflare R2 (hosting without a persistent disk). */
+  STORAGE_DRIVER: z.enum(['local', 'r2']).default('local'),
+  R2_ACCOUNT_ID: z.string().optional(),
+  R2_BUCKET: z.string().optional(),
+  R2_ACCESS_KEY_ID: z.string().optional(),
+  /** Secret. Never logged. */
+  R2_SECRET_ACCESS_KEY: z.string().optional(),
+  /** Optional: a jurisdiction endpoint such as https://<account>.eu.r2.cloudflarestorage.com. */
+  R2_ENDPOINT: z.url().optional(),
   ESIGN_PROVIDER: z.enum(['fake']).default('fake'),
   ESIGN_WEBHOOK_SECRET: z.string().min(16),
   /** fake = built-in simulator (default; tests and CI). openai = any OpenAI-compatible endpoint. anthropic = Claude API. */
@@ -119,6 +128,9 @@ export function productionProviderIssues(config: Config): string[] {
       issues.push('AI_PRICES: must be valid JSON');
     }
   }
+  if (config.STORAGE_DRIVER === 'r2')
+    for (const k of ['R2_ACCOUNT_ID', 'R2_BUCKET', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY'] as const)
+      if (!config[k]) issues.push(`${k}: required when STORAGE_DRIVER=r2`);
   if (config.ESTIMATES_SOURCE === 'google' && !config.GOOGLE_SERVICE_ACCOUNT_JSON_BASE64)
     issues.push('GOOGLE_SERVICE_ACCOUNT_JSON_BASE64: required when ESTIMATES_SOURCE=google');
   if (config.SALES_BRIEF_SHEETS === 'google' && !config.GOOGLE_SERVICE_ACCOUNT_JSON_BASE64)
