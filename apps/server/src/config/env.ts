@@ -21,8 +21,21 @@ const envSchema = z.object({
   STORAGE_DIR: z.string().default('./.data/storage'),
   ESIGN_PROVIDER: z.enum(['fake']).default('fake'),
   ESIGN_WEBHOOK_SECRET: z.string().min(16),
-  AI_PROVIDER: z.enum(['fake', 'anthropic']).default('fake'),
+  /** fake = built-in simulator (default; tests and CI). openai = any OpenAI-compatible endpoint. anthropic = Claude API. */
+  AI_PROVIDER: z.enum(['fake', 'openai', 'anthropic']).default('fake'),
   ANTHROPIC_API_KEY: z.string().optional(),
+  /** OpenAI-compatible endpoint (OpenAI, Gemini's OpenAI endpoint, OpenRouter, Groq, Ollama). Needed for AI_PROVIDER=openai. */
+  AI_BASE_URL: z.url().optional(),
+  /** Secret. Used by AI_PROVIDER=openai, and by anthropic when ANTHROPIC_API_KEY is not set. Never logged. */
+  AI_API_KEY: z.string().optional(),
+  /** Kensium Copilot models: the chat loop, the cheap triage/summary model, and the offline eval judge. */
+  AI_MODEL_MAIN: z.string().optional(),
+  AI_MODEL_FAST: z.string().optional(),
+  AI_MODEL_JUDGE: z.string().optional(),
+  /** Optional reasoning effort sent to OpenAI-compatible providers that accept it (left out when not set). */
+  AI_REASONING_EFFORT: z.enum(['none', 'minimal', 'low', 'medium', 'high']).optional(),
+  /** Optional JSON: USD per million tokens for models missing from the built-in price table, e.g. {"m":{"input":0.3,"output":2.5}}. */
+  AI_PRICES: z.string().optional(),
   // Model per AI feature (AI-IMPLEMENTATION-DESIGN §4). Override to re-route a feature without a code change.
   AI_MODEL_DRAFT: z.string().default('claude-sonnet-5-5'),
   AI_MODEL_SUMMARY: z.string().default('claude-sonnet-5-5'),
@@ -34,6 +47,13 @@ const envSchema = z.object({
   AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(600000).default(90000),
   AI_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(4).default(2),
   AI_RETRY_DELAY_MS: z.coerce.number().int().min(0).max(30000).default(1000),
+  /** Free-tier provider (per-minute token limits): one question may wait for the next token window (up to 180 s). */
+  AI_FREE_TIER: z.enum(['true', 'false']).default('false'),
+  /** Waiting for the provider's per-minute token budget before each call. auto: on for AI_FREE_TIER=true or an
+   *  OpenAI-compatible host other than api.openai.com (Groq, Gemini free tiers); off for api.openai.com. */
+  AI_PACING: z.enum(['auto', 'on', 'off']).default('auto'),
+  /** Copilot fast paths (routing picks the tools for common questions; no planning step). On unless 'false'. */
+  COPILOT_FAST_PATHS: z.enum(['true', 'false']).default('true'),
   AI_RATE_PER_MINUTE: z.coerce.number().int().min(1).max(1000).default(20),
   TXEMAIL_PROVIDER: z.enum(['log']).default('log'),
   /** Where estimates (scope) sheets come from: CSV upload only, or also a read-only Google Sheets reader. */
@@ -85,7 +105,20 @@ export function parseConfig(source: Record<string, string | undefined>): Config 
  */
 export function productionProviderIssues(config: Config): string[] {
   const issues: string[] = [];
-  if (config.AI_PROVIDER === 'anthropic' && !config.ANTHROPIC_API_KEY) issues.push('ANTHROPIC_API_KEY: required when AI_PROVIDER=anthropic');
+  if (config.AI_PROVIDER === 'anthropic' && !config.ANTHROPIC_API_KEY && !config.AI_API_KEY)
+    issues.push('ANTHROPIC_API_KEY: required when AI_PROVIDER=anthropic');
+  if (config.AI_PROVIDER === 'openai') {
+    if (!config.AI_BASE_URL) issues.push('AI_BASE_URL: required when AI_PROVIDER=openai');
+    if (!config.AI_API_KEY) issues.push('AI_API_KEY: required when AI_PROVIDER=openai');
+    if (!config.AI_MODEL_MAIN) issues.push('AI_MODEL_MAIN: required when AI_PROVIDER=openai');
+  }
+  if (config.AI_PRICES) {
+    try {
+      JSON.parse(config.AI_PRICES);
+    } catch {
+      issues.push('AI_PRICES: must be valid JSON');
+    }
+  }
   if (config.ESTIMATES_SOURCE === 'google' && !config.GOOGLE_SERVICE_ACCOUNT_JSON_BASE64)
     issues.push('GOOGLE_SERVICE_ACCOUNT_JSON_BASE64: required when ESTIMATES_SOURCE=google');
   if (config.SALES_BRIEF_SHEETS === 'google' && !config.GOOGLE_SERVICE_ACCOUNT_JSON_BASE64)

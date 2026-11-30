@@ -29,7 +29,7 @@ test('signing in as another user in a second tab is surfaced, not silently appli
   // Refreshing the salesperson tab must NOT silently become admin; it shows the explicit notice.
   await tab1.reload();
   await expect(tab1.getByRole('heading', { name: 'Your session changed' })).toBeVisible();
-  await expect(tab1.getByText(/signed in as.*Avery Admin/i)).toBeVisible();
+  await expect(tab1.getByText(/signed in as.*Tony Stark/i)).toBeVisible();
 
   // Choosing to continue adopts the real (admin) identity consistently.
   await tab1.getByRole('button', { name: /Continue as/ }).click();

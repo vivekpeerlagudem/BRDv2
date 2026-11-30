@@ -196,7 +196,7 @@ test('salesperson gets a deal summary and a follow-up email draft, and nothing i
   await dialog.getByRole('button', { name: 'Generate draft' }).click();
   const email = dialog.getByRole('region', { name: 'Email draft' });
   await expect(email.getByText('AI-generated draft — not sent (simulator)')).toBeVisible();
-  await expect(email.getByLabel('Message')).toHaveValue(/Hi Erin,[\s\S]*Offer a call on Thursday[\s\S]*Riley Chen$/);
+  await expect(email.getByLabel('Message')).toHaveValue(/Hi Erin,[\s\S]*Offer a call on Thursday[\s\S]*Spider-Man$/);
   await expect(email.getByText(new RegExp(`erin@e2e-ai-${stamp}\\.example`))).toBeVisible();
   await email.getByLabel('Subject').fill('Quick check-in');
   await dialog.screenshot({ path: 'test-results/screens/ai-follow-up.png' });
@@ -233,7 +233,7 @@ test('admin sees organization usage and can turn AI off; the server enforces it'
   await expect(page.getByRole('heading', { name: 'AI settings and usage', level: 1 })).toBeVisible();
   await expect(page.getByText(/Built-in simulator: deterministic template text/)).toBeVisible();
   await expect(page.getByText(/never in this screen or in the database/)).toBeVisible();
-  await expect(page.getByRole('row').filter({ hasText: 'Riley Chen' }).first()).toBeVisible(); // usage by user
+  await expect(page.getByRole('row').filter({ hasText: 'Spider-Man' }).first()).toBeVisible(); // usage by user
   await expect(page.getByRole('cell', { name: 'presend_review/v1' })).toBeVisible();
   await page.screenshot({ path: 'test-results/screens/ai-admin.png', fullPage: true });
 

@@ -5,6 +5,9 @@
  */
 import { and, asc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { type AppContext, conflict, loadDealFor, lockRow, notFound, SYSTEM, schema, type Uow, type UserActor, unitOfWork } from '../platform/core.ts';
+import { type QUEUES as COPILOT_QUEUES, onCopilotEvent, runBackgroundJob } from './copilot/agents.ts';
+import { onLeadAssigned } from './copilot/assignments.ts';
+import { runCopilotScans } from './copilot/scheduled.ts';
 import { applyClose, todayIso } from './crm.ts';
 import { isStalled, reversalConflicts, shouldMoveToProposalStage } from './domain.ts';
 import * as esign from './esign.ts';
@@ -66,6 +69,16 @@ async function dealOwner(u: Uow, dealId: string) {
 const fourHourBucket = (ctx: AppContext) => Math.floor(ctx.now().getTime() / (4 * 3_600_000));
 
 async function notificationsFor(ctx: AppContext, u: Uow, e: Event) {
+  if (e.name === 'lead.assigned' && e.leadId)
+    return notify(ctx, u, {
+      userId: e.userId as string,
+      eventType: 'new_lead_assigned',
+      title: 'New lead assigned to you',
+      body: 'A lead was assigned to you. Accept it in the lead inbox.',
+      linkPath: '/leads',
+      dedupeKey: `lead:${e.leadId}:${e.rowVersion}`,
+      email: false,
+    });
   if (e.name === 'lead.assigned')
     return notify(ctx, u, {
       userId: e.userId as string,
@@ -469,17 +482,29 @@ export async function runScheduledScans(ctx: AppContext) {
   const weekly = await weeklyReports.scheduleWeeklyReports(ctx);
   // Weekly Sales Brief: queue the company-wide brief for leadership once its weekly run time has passed.
   const briefs = await salesBrief.scheduleSalesBrief(ctx);
-  return { flagged, expired, reconciled, reminders: due.length, weeklyReports: weekly, salesBriefs: briefs };
+  // Kensium Copilot: conversation retention (and, later, assignment timers and nightly agents).
+  const copilot = await runCopilotScans(ctx);
+  return { flagged, expired, reconciled, reminders: due.length, weeklyReports: weekly, salesBriefs: briefs, copilot };
 }
 
 // ───────────── job runner ─────────────
 async function handle(ctx: AppContext, queue: string, payload: Record<string, unknown>) {
   switch (queue) {
     case 'event':
-      return unitOfWork(ctx, SYSTEM, async (u) => {
+      await unitOfWork(ctx, SYSTEM, async (u) => {
         await notificationsFor(ctx, u, payload as Event);
         await automationFor(ctx, u, payload as Event);
       });
+      // Kensium Copilot accept-and-escalate: every lead assignment gets a work_assignment with a deadline.
+      if (payload.name === 'lead.assigned') await onLeadAssigned(ctx, payload);
+      // Background agents: triage on lead.assigned, handoff on deal.closed_won.
+      await onCopilotEvent(ctx, payload);
+      return;
+    case 'copilot.triage':
+    case 'copilot.my_day':
+    case 'copilot.digest':
+    case 'copilot.handoff':
+      return runBackgroundJob(ctx, queue as (typeof COPILOT_QUEUES)[number], payload);
     case 'automation.aut004':
       return aut004(ctx, payload as { versionId: string; proposalId: string; dealId: string });
     case 'esign.dispatch':
