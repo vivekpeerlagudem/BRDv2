@@ -462,3 +462,9 @@ Notes for whoever resumes:
   x-ratelimit headers). Now AI_PACING=auto: off for api.openai.com, on for AI_FREE_TIER=true or other hosts (Groq,
   Gemini). Scope eval before 842 s (88 tasks, both models), after 64 s (44 tasks) / 112 s (88 tasks).
 - Note: the AI_PRICES entry for gpt-5.4-nano gives cost 0 in the reports; check that entry.
+
+## Handoff and PRD (2026-11-30)
+- COPILOT-HANDOFF.md (start-here file: status, architecture with file paths, how to run, rules, decisions, known issues
+  from the owner's manual review, next steps) and COPILOT-PRD.md (product requirements, safety model, metrics, roadmap,
+  open decisions) added at the repo root; CLAUDE.md points to both. Documents only, no code change.
+- Next step: fix known issues 1-9 in COPILOT-HANDOFF.md section 7, test-first.
