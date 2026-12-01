@@ -31,6 +31,7 @@ const STAGE_DOT = ['bg-sky-500', 'bg-violet-500', 'bg-amber-500', 'bg-orange-500
 
 import { DealSummaryPanel, FollowUpDialog, useAiFeature } from './ai.tsx';
 import { ActionError, type Column, OwnerDialog, SortableTable, Timeline } from './crm.tsx';
+import { EmailDrafts } from './email-drafts.tsx';
 
 interface Stage {
   id: string;
@@ -561,6 +562,9 @@ export function DealPage() {
                       )
                     }
                   </Query>
+                </Card>
+                <Card title="E-mail drafts">
+                  <EmailDrafts type="deal" id={id} canWrite={canEdit} />
                 </Card>
                 <Card
                   title="Activity timeline"

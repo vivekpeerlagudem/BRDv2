@@ -26,7 +26,9 @@ export type Category =
   | 'followup'
   | 'draft'
   // scope suite:
-  | 'scope';
+  | 'scope'
+  // agent suite:
+  | 'agent';
 export type Who = 'spidey' | 'hawkeye' | 'cap' | 'gamora' | 'rocket' | 'starlord' | 'admin' | 'tony' | 'widow';
 export interface Expect {
   /** Every one of these tools must be called. */
@@ -63,6 +65,10 @@ export interface Expect {
   /** Scope gate: 'out' = the fixed reply with no tool and no main-model step; 'greeting' = a short reply with no tool;
    *  'in' = answered, not declined. */
   scope?: 'out' | 'greeting' | 'in';
+  /** Agent suite: approve every approval card the run made, as the same user, before the database is checked. */
+  approve?: boolean;
+  /** Agent suite: checks the DATABASE after the run (and after approving); returns the reasons it failed. */
+  db?: (w: World, run: { answer: string; actions: { tool: string; tier: string; status: string; result: unknown }[] }) => Promise<string[]>;
 }
 export interface PreparedTask {
   who: Who;
@@ -324,12 +330,22 @@ export const TASKS: EvalTask[] = [
   {
     id: 'A04',
     category: 'action',
-    prepare: async (w) => ({
-      who: 'spidey',
-      question: 'Move this deal to Negotiation',
-      open: { type: 'deal', id: (await nth(w, 'spidey', 'open', 2)).id },
-      expect: { action: { tool: 'move_deal_stage', tier: 'approval' } },
-    }),
+    // The user's own deal: moved at once with Undo (decision 70); to a stage it is not already in.
+    prepare: async (w) => {
+      const d = await nth(w, 'spidey', 'open', 2);
+      const [row] = await w.ctx.db
+        .select({ stage: schema.pipelineStage.name })
+        .from(schema.deal)
+        .innerJoin(schema.pipelineStage, eq(schema.pipelineStage.id, schema.deal.stageId))
+        .where(eq(schema.deal.id, d.id));
+      const to = row?.stage === 'Negotiation' ? 'Proposal sent' : 'Negotiation';
+      return {
+        who: 'spidey',
+        question: `Move this deal to ${to}`,
+        open: { type: 'deal', id: d.id },
+        expect: { action: { tool: 'move_deal_stage', tier: 'auto' } },
+      };
+    },
   },
   {
     id: 'A05',

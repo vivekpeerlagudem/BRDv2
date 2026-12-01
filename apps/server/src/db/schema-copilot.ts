@@ -22,7 +22,7 @@ export interface CopilotSettings {
   enabled?: boolean;
   roles?: Partial<Record<CopilotRole, boolean>>;
   /** Auto tools the organization lets the agent run without asking. Off → the tool becomes an approval card. */
-  autonomy?: Partial<Record<'create_task' | 'add_ai_note' | 'set_lead_score', boolean>>;
+  autonomy?: Partial<Record<'create_task' | 'add_ai_note' | 'set_lead_score' | 'move_deal_stage', boolean>>;
   acceptSlaHours?: number;
   escalationSlaHours?: number;
   calendar?: { workdays?: number[]; start?: string; end?: string; holidays?: string[] };
@@ -120,7 +120,7 @@ export type ActionTier = 'auto' | 'approval' | 'draft';
 export type ActionStatus = 'proposed' | 'approved' | 'rejected' | 'executed' | 'undone' | 'expired' | 'failed';
 /** How to reverse an executed auto action, and what the record must still look like for the reversal to be safe. */
 export interface UndoRecipe {
-  kind: 'cancel_task' | 'delete_note' | 'restore_score';
+  kind: 'cancel_task' | 'delete_note' | 'restore_score' | 'restore_stage';
   targetId: string;
   /** Values written by the action; Undo refuses when the record no longer matches them. */
   after?: Record<string, unknown>;

@@ -88,7 +88,14 @@ const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM');
 export const copilotSettingsInput = z.object({
   enabled: z.boolean().optional(),
   roles: z.object({ admin: z.boolean().optional(), sales_manager: z.boolean().optional(), salesperson: z.boolean().optional() }).optional(),
-  autonomy: z.object({ create_task: z.boolean().optional(), add_ai_note: z.boolean().optional(), set_lead_score: z.boolean().optional() }).optional(),
+  autonomy: z
+    .object({
+      create_task: z.boolean().optional(),
+      add_ai_note: z.boolean().optional(),
+      set_lead_score: z.boolean().optional(),
+      move_deal_stage: z.boolean().optional(),
+    })
+    .optional(),
   acceptSlaHours: z.number().int().min(1).max(72).optional(),
   escalationSlaHours: z.number().int().min(1).max(72).optional(),
   calendar: z

@@ -23,6 +23,7 @@ import * as salesBrief from '../sales-brief.ts';
 import * as weeklyReports from '../weekly-reports.ts';
 import { salesBrief as briefLines } from './facts.ts';
 import { PLAYBOOK_NAMES, PLAYBOOKS } from './playbooks.ts';
+import { resolveRecord } from './resolver.ts';
 import type { ResolvedCopilotSettings } from './settings.ts';
 import { cleanUntrusted, looksLikeInjection, wrapUntrusted } from './text.ts';
 
@@ -111,6 +112,8 @@ export interface TurnState {
   idempotencyPrefix: string | null;
   /** Set only by server code that calls tools directly (background jobs); a model's tool call never has it. */
   systemCaller?: boolean;
+  /** The record open on the user's screen ("move this to Negotiation"), when the user may see it. */
+  open?: RecordRef | null;
 }
 export interface ToolEnv {
   ctx: AppContext;
@@ -270,6 +273,33 @@ const searchRecords = tool({
         : ambiguous
           ? 'Several different records match and the question does not say which: ask the user ONE short question listing their names. Do not pick one.'
           : undefined;
+    if (!records.length) {
+      // Nothing by the plain name search: the forgiving resolver (typos, dashes, case, partial names, company names).
+      const r = await resolveRecord(env, input.query, ['deal', 'lead', 'company', 'contact']);
+      const row = (c: { alias: string; type: string; label: string; detail: string | null }) => ({
+        ref: c.alias,
+        type: c.type === 'contact' ? 'person' : c.type,
+        name: c.label,
+        ...(c.detail ? { detail: c.detail } : {}),
+      });
+      if (r.status === 'one') rows.unshift(row(r.ref));
+      else if (r.status === 'many') rows.unshift(...r.options.map(row));
+      else
+        return {
+          data: {
+            matches: rows.length,
+            query: input.query,
+            rows,
+            ...(r.blocked ? { hidden: true } : {}),
+            ...(r.suggestions.length
+              ? { didYouMean: r.suggestions.map(row), next: 'Nothing has this name: ask the user "Did you mean …?" with these names.' }
+              : {}),
+          },
+          untrusted,
+        };
+      const many = r.status === 'many' ? 'Several different records match: ask the user ONE short question listing their names. Do not pick one.' : undefined;
+      return { data: { matches: rows.length, rows, ...(many ? { next: many } : {}) }, untrusted };
+    }
     return { data: { matches: rows.length, rows, ...(hint ? { next: hint } : {}) }, untrusted };
   },
 });

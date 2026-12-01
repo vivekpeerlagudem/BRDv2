@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useRouterState } from '@tanstack/react-router';
 import { MoreHorizontal } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { ApiError, dateTime, del, get, patch, post } from '../lib/api.ts';
@@ -27,6 +27,7 @@ import {
 } from '../lib/ui.tsx';
 import { AssignmentBanner } from './copilot-assignments.tsx';
 import { ActionError, type Column, SortableTable } from './crm.tsx';
+import { RecordWork } from './record-work.tsx';
 
 type LeadStatus = 'new' | 'working' | 'qualified' | 'unqualified' | 'converted';
 interface LeadRow {
@@ -77,6 +78,21 @@ export function LeadsPage() {
   const [status, setStatus] = useState<LeadStatus | ''>('');
   const [q, setQ] = useState('');
   const [dialog, setDialog] = useState<DialogState>(null);
+  // /leads?lead=<id> (a Copilot result card or source chip) opens that lead's details.
+  const searchStr = useRouterState({ select: (st) => st.location.searchStr ?? '' });
+  useEffect(() => {
+    const id = new URLSearchParams(searchStr).get('lead');
+    if (!id) return;
+    let live = true;
+    get<LeadRow>(`/leads/${id}`)
+      .then((lead) => {
+        if (live) setDialog({ kind: 'details', lead });
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [searchStr]);
 
   // One list for the counts and the tabs; filtering by status happens here, so every tab shows its count.
   const leads = useQuery({
@@ -364,7 +380,7 @@ function LeadDetailsDialog({
 }) {
   const at = STEPS.indexOf(lead.status);
   return (
-    <Dialog open onClose={onClose} title={lead.name}>
+    <Dialog open onClose={onClose} title={lead.name} wide>
       <div className="space-y-4">
         <ol aria-label="Lead progress" className="flex items-center gap-1">
           {STEPS.map((s, i) => {
@@ -418,6 +434,7 @@ function LeadDetailsDialog({
             {lead.notes || <span className="text-muted">No notes yet.</span>}
           </p>
         </div>
+        <RecordWork type="lead" id={lead.id} canWrite={Boolean(onEdit)} />
         {lead.status === 'converted' && (
           <div className="rounded-md border border-green-200 bg-green-50 px-3 py-2">
             <p className="mb-1 text-[13px] font-medium text-green-800">Converted</p>

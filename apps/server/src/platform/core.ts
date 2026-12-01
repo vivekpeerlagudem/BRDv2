@@ -144,7 +144,7 @@ export interface Uow {
     eventType: string;
     source: { type: string; id: string };
     summary: string;
-    anchors: { type: 'company' | 'contact' | 'deal'; id: string }[];
+    anchors: { type: 'company' | 'contact' | 'deal' | 'lead'; id: string }[];
     isAutomated?: boolean;
     automationExecutionId?: string;
   }): Promise<void>;

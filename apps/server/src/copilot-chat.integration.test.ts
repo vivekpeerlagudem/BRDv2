@@ -471,11 +471,13 @@ describe.skipIf(!hasTestDb())('Copilot chat, read-only (PostgreSQL integration)'
         .join(''),
     ).toContain("I can't see that record.");
 
-    // A search with no matches and no record opened.
+    // A search with no matches and no record opened: nothing has that name, so the user is told plainly that it was
+    // not found (permission is not what blocks it, so not "I can't see that record").
     kit.ai.reset();
     kit.ai.enqueueConverse({ toolCalls: [{ name: 'search_records', input: { query: 'Zzyzx Unknown Holdings' } }] }, { text: 'No luck there.' });
     const empty = await ask('spidey', 'Tell me about "Zzyzx Unknown Holdings"');
-    expect(empty.done.answer).toMatch(/I can't see that record\.$/);
+    expect(empty.done.answer).toMatch(/I couldn't find "Zzyzx Unknown Holdings"/);
+    expect(empty.done.answer).not.toMatch(/can't see that record/);
 
     // A salesperson asking for the admin-only Sales Brief.
     kit.ai.reset();

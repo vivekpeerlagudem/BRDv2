@@ -25,7 +25,7 @@ export interface WeeklySnapshot {
     dueAt: string;
     completedAt: string | null;
     /** The record the task belongs to (for links on the report page). Absent in snapshots written before this existed. */
-    relatedType?: 'company' | 'contact' | 'deal';
+    relatedType?: 'company' | 'contact' | 'deal' | 'lead';
     relatedId?: string;
   }[];
   activities: { id: string; kind: 'call' | 'meeting'; occurredAt: string; outcome: string | null }[];
