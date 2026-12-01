@@ -7,6 +7,7 @@
  * Anything still invalid gets a short, actionable error from the policy engine.
  */
 import type { z } from 'zod';
+import { resolveDay } from './intents.ts';
 import { type ResolveKind, resolveToAlias } from './resolver.ts';
 import { type ToolDef, type ToolEnv, visibleUsers } from './tools.ts';
 
@@ -134,6 +135,8 @@ export async function normalizeToolInput(env: ToolEnv, tool: ToolDef, raw: unkno
         else if (key === 'to' || key === 'until') v = range.to;
         else v = range.to; // due / date: the day itself ("tomorrow")
       } else if (/^\d{4}-\d{2}-\d{2}T/.test(v)) v = v.slice(0, 10);
+      // A single day for a due / close date: "friday", "next monday", "in 3 days", "end of week".
+      else if (!['from', 'since', 'to', 'until'].includes(key)) v = resolveDay(v, now, tz) ?? v;
     }
     if (USER_KEYS.has(key) && typeof v === 'string' && !ALIAS.test(v)) {
       const users = await visibleUsers(env.ctx, env.actor);

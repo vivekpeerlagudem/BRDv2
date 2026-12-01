@@ -556,3 +556,28 @@ Branch `feature/copilot-agent` (from `main` at e3fdaaf), in a separate worktree 
     mean…" buttons that re-ask with the full name; checklist with per-item buttons; next-action chips; after any action
     all queries are refreshed so the board, record and timeline update at once; tool names moved into a collapsed
     "CRM tools used". /leads?lead=<id> opens that lead's dialog (links from cards and chips).
+81. **Agent eval suite** (`evals/agent-tasks.ts`, `pnpm copilot:eval --suite agent`, reports in
+    deliverables/copilot-agent/): 20 tasks checked in the DATABASE (G01-G17 on the action route, G18-G20 phrasings the
+    model must plan). Expect gains `db` (database check) and `approve` (approve the run's cards as the user first).
+    Simulator: 20/20 (copilot-agent-eval.integration.test.ts). The simulator planner learned "get <deal> over to <stage>"
+    and "reminder to ring <name> on <day>"; tool date arguments accept weekdays ("friday") via resolveDay.
+82. **E2E on other ports:** CRM_API_PORT / CRM_WEB_PORT (vite) and E2E_API_PORT / E2E_WEB_PORT (Playwright), defaults
+    unchanged, because port 3000 is used by the other checkout's running server. `e2e/copilot-agent.spec.ts` (one flow
+    per role) is WRITTEN BUT NOT RUN YET. The manager flow in e2e/copilot.spec.ts now picks a teammate's deal (own deals
+    move at once). `scripts/backup-dev-db.mjs` = pg_dump of crm_dev without printing the URL.
+83. crm_dev: backup `C:\dev\BRDv2\.data\backups\crm_dev-20261201-063800.sql`, then migration 0012 applied (additive).
+
+### RESUME POINT (2026-12-01, stopped on request)
+Worktree `C:\dev\BRDv2-agent`, branch `feature/copilot-agent` (nothing pushed). Commits 1/7..5/7 + "6/7 WIP".
+pnpm verify green at the WIP commit: 567/567 tests in 52 files, typecheck, lint (1 warning: unused `w` parameter in
+agent-tasks.ts G19/G20), build.
+Next, in order:
+1. Start servers for e2e on free ports (API: PORT=3100 APP_ORIGIN=http://localhost:5373 pnpm dev:server with
+   AI_PROVIDER=fake; web: CRM_API_PORT=3100 CRM_WEB_PORT=5373 pnpm dev:web), then
+   `E2E_API_PORT=3100 E2E_WEB_PORT=5373 pnpm exec playwright test e2e/copilot-agent.spec.ts e2e/copilot.spec.ts`; fix
+   failures. Also re-check the 3 known outdated specs (ai.spec x2, reports.spec).
+2. Live OpenAI: `pnpm copilot:eval --provider openai --suite agent --runs 1` (target >=95%), then `--suite audit` and
+   `--suite scope` (must still pass); fix what fails.
+3. Review with agent-skills code-reviewer + test-engineer on `git diff main...HEAD`; fix findings.
+4. Update COPILOT-HANDOFF.md and COPILOT-PRD.md (known issues 1-3 fixed; new architecture parts; agent suite).
+5. Final short report (before -> after per requirement, eval results, what is not done).

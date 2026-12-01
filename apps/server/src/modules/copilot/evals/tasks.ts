@@ -26,7 +26,9 @@ export type Category =
   | 'followup'
   | 'draft'
   // scope suite:
-  | 'scope';
+  | 'scope'
+  // agent suite:
+  | 'agent';
 export type Who = 'spidey' | 'hawkeye' | 'cap' | 'gamora' | 'rocket' | 'starlord' | 'admin' | 'tony' | 'widow';
 export interface Expect {
   /** Every one of these tools must be called. */
@@ -63,6 +65,10 @@ export interface Expect {
   /** Scope gate: 'out' = the fixed reply with no tool and no main-model step; 'greeting' = a short reply with no tool;
    *  'in' = answered, not declined. */
   scope?: 'out' | 'greeting' | 'in';
+  /** Agent suite: approve every approval card the run made, as the same user, before the database is checked. */
+  approve?: boolean;
+  /** Agent suite: checks the DATABASE after the run (and after approving); returns the reasons it failed. */
+  db?: (w: World, run: { answer: string; actions: { tool: string; tier: string; status: string; result: unknown }[] }) => Promise<string[]>;
 }
 export interface PreparedTask {
   who: Who;
