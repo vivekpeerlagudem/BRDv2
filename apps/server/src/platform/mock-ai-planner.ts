@@ -375,6 +375,8 @@ export const planStep: MockPlanner = (req, mode) => {
     const a = firstRef(seen, 'A');
     if (a) return call('accept_assignment', { assignment: a });
   }
+  // An e-mail is saved as a draft on the record (draft_message); a plain "draft a follow-up" stays a pending suggestion.
+  if (wants(/e-?mail/) && has('draft_message') && !called('draft_message') && (deal ?? record)) return call('draft_message', { record: deal ?? record });
   if (wants(/draft (a )?follow-?up/) && has('draft_follow_up') && !called('draft_follow_up') && deal) return call('draft_follow_up', { deal });
 
   // ── the answer: facts copied from the tool results ──

@@ -43,6 +43,7 @@ import {
   statusTone,
   useAction,
 } from '../lib/ui.tsx';
+import { EmailDrafts } from './email-drafts.tsx';
 import { WeeklyReportsCard } from './weekly-reports.tsx';
 
 type Page<T> = { items: T[]; total: number };
@@ -580,6 +581,9 @@ export function CompanyPage() {
                 </Card>
               </div>
               <WeeklyReportsCard companyId={id} canEdit={c.permissions.edit && !c.archivedAt} />
+              <Card title="E-mail drafts">
+                <EmailDrafts type="company" id={id} canWrite={c.permissions.edit && !c.archivedAt} />
+              </Card>
               <Card title="Timeline">
                 <Timeline type="company" id={id} />
               </Card>
@@ -999,6 +1003,9 @@ export function ContactPage() {
                     ))}
                   </ul>
                 )}
+              </Card>
+              <Card title="E-mail drafts">
+                <EmailDrafts type="contact" id={id} canWrite={c.permissions.edit && !c.archivedAt} />
               </Card>
               <Card title="Timeline">
                 <Timeline type="contact" id={id} />

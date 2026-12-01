@@ -295,6 +295,27 @@ export const note = pgTable('note', {
     .references(() => appUserProfile.userId),
   ...audit,
 });
+/** A saved e-mail draft on a record (0012). Written by a person or the Copilot; the CRM never sends it. */
+export type MessageTemplate = 'follow_up' | 'proposal_reminder' | 'meeting_recap' | 'intro' | 'custom';
+export const messageDraft = pgTable(
+  'message_draft',
+  {
+    id: id(),
+    relatedType: text('related_type').$type<'company' | 'contact' | 'deal' | 'lead'>().notNull(),
+    relatedId: uuid('related_id').notNull(),
+    toContactId: uuid('to_contact_id'),
+    toName: text('to_name'),
+    toEmail: text('to_email'),
+    subject: text('subject').notNull(),
+    body: text('body').notNull(),
+    template: text('template').$type<MessageTemplate>().notNull(),
+    status: text('status').$type<'draft' | 'discarded'>().notNull().default('draft'),
+    source: text('source').$type<'ai' | 'user'>().notNull(),
+    ...audit,
+    createdBy: uuid('created_by').notNull(),
+  },
+  (t) => [index('message_draft_related_idx').on(t.relatedType, t.relatedId, t.createdAt)],
+);
 export const activityLog = pgTable('activity_log', {
   id: id(),
   kind: text('kind').$type<'call' | 'meeting'>().notNull(),

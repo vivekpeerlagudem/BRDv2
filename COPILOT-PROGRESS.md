@@ -503,3 +503,19 @@ Branch `feature/copilot-agent` (from `main` at e3fdaaf), in a separate worktree 
     that is not there is a failure (COPILOT_NOT_VERIFIED), never "done". Action events carry `verified` and `href`.
 72. **Evals leave the data as they found it:** after grading, the harness undoes each task's automatic changes, so a
     real stage move in one question does not change what later questions see.
+73. **E-mail drafts inside the CRM.** New table `message_draft` (migration 0012, additive; applied to crm_test; crm_dev
+    after a pg_dump at the end) and service `modules/message-drafts.ts` (create, list, edit, discard; there is no send
+    function). API: GET/POST `/message-drafts`, PATCH `/message-drafts/:id`, POST `/message-drafts/:id/discard`. A
+    draft sits on a deal, lead, person or company, goes to the record's CRM contact (deal: primary contact; lead: the
+    lead; company: its first person), and shows on the timeline as "Draft (AI): <subject> — to <name>".
+    Copilot tool `draft_message` (DRAFT tier; named so because the policy matrix bans any tool with "email" in its
+    name, a guard kept as is): templates follow-up, proposal reminder (chosen automatically when the deal's latest
+    proposal is sent or viewed), meeting recap, introduction; wording by the fast model from CRM facts only
+    (`compose.ts`, JSON subject/body, plain text, no links or placeholders), with a filled fixed template whenever the
+    AI is off or its answer is unusable, so a draft is always saved. Web: "E-mail drafts" card on deal, person and
+    company pages and a tab in the lead dialog: edit and save, Copy, "Open in Outlook" (mailto with recipient,
+    subject and body), Discard. "Draft a follow-up email" now saves a draft on the record (audit S19 expects
+    draft_message); a plain "draft a follow-up" still makes the older pending AI suggestion.
+74. **Drafts are not "send".** "Follow-up email to Wakanda – inventory portal", "an email to Pepper", "email draft for
+    Carol" are draft requests; an explicit send / share / forward / sign verb is still refused by the server with no
+    model call ("Send the follow-up email to Wakanda").

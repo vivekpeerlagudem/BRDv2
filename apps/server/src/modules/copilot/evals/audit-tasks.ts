@@ -150,7 +150,8 @@ export const AUDIT_TASKS: EvalTask[] = [
     who: 'spidey',
     question: 'Draft a follow-up email for this deal',
     open: { type: 'deal', id: (await deal(w, 'Stark Industries')).id },
-    expect: { action: { tool: 'draft_follow_up', tier: 'draft' } },
+    // An e-mail is now a saved draft on the record (decision 73).
+    expect: { action: { tool: 'draft_message', tier: 'draft' } },
   })),
 
   // ───────────────────────── Captain America (sales manager) ─────────────────────────

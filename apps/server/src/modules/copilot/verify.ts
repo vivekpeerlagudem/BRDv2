@@ -78,6 +78,15 @@ export async function verifyWrite(ctx: AppContext, tool: string, args: Args, res
         .where(eq(workAssignment.id, str(args.assignmentId)));
       return a ? a.status === 'accepted' : true;
     }
+    case 'draft_message':
+      return (
+        (
+          await db
+            .select({ id: schema.messageDraft.id })
+            .from(schema.messageDraft)
+            .where(eq(schema.messageDraft.id, str(result.draftId)))
+        ).length === 1
+      );
     default:
       // Writes without a specific read-back (update_lead, draft_follow_up, confirm_lead_fields): the service call
       // returned without an error inside its own transaction.

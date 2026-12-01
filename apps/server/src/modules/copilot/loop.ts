@@ -18,6 +18,7 @@ import * as proposals from '../proposals.ts';
 import { assertBudget, assertCopilotAllowed, costMicroUsd } from './budget.ts';
 import './actions.ts'; // registers the write tools and the action ledger with the policy engine
 import './assignments.ts'; // registers accept_assignment
+import './drafts-tool.ts'; // registers draft_message (saved e-mail drafts; nothing is sent)
 import {
   aliasesInArgs,
   CANT_SEE_SENTENCE,

@@ -186,6 +186,61 @@ describe.skipIf(!hasTestDb())('Copilot agent (PostgreSQL integration)', () => {
     });
   });
 
+  describe('e-mail drafts inside the CRM', () => {
+    const draftsOn = (type: 'deal' | 'lead', id: string) =>
+      kit.ctx.db
+        .select()
+        .from(schema.messageDraft)
+        .where(and(eq(schema.messageDraft.relatedType, type), eq(schema.messageDraft.relatedId, id)));
+
+    it('"write a follow-up email for Wakanda" saves a Draft (AI) on the deal, to its contact, on the timeline; nothing is sent', async () => {
+      const wakanda = await dealNamed(`Wakanda ${EN_DASH} Inventory portal`);
+      kit.ai.enqueueConverse({ toolCalls: [{ name: 'draft_message', input: { record: 'wakanda', template: 'follow_up' } }] }, { text: 'Saved the draft.' });
+      const r = await ask('widow', 'write a follow-up email for Wakanda');
+      expect(r.actions[0]).toMatchObject({ tool: 'draft_message', tier: 'draft', status: 'executed', verified: true, href: `/deals/${wakanda.id}` });
+      const [draft] = await draftsOn('deal', wakanda.id);
+      expect(draft).toMatchObject({ source: 'ai', status: 'draft', template: 'follow_up', toName: 'Shuri Udaku', toEmail: 'shuri@wakandadesign.example' });
+      expect(draft!.subject).toMatch(/Wakanda/);
+      expect(draft!.body).toMatch(/^Hi Shuri,/);
+      expect(draft!.body).toMatch(/Black Widow/);
+      expect(kit.ai.emailCalls).toHaveLength(1);
+      const timeline = await crm.getTimeline(kit.ctx, await actorOf('widow'), { relatedType: 'deal', relatedId: wakanda.id }, { limit: 5 });
+      expect(timeline[0]).toMatchObject({ eventType: 'email_draft', actorName: 'Copilot on behalf of Black Widow' });
+      expect(timeline[0]!.summary).toMatch(/^Draft \(AI\): /);
+    });
+
+    it('a draft for a lead goes to the lead; the user can edit and discard it through the API', async () => {
+      const [carol] = await kit.ctx.db.select().from(schema.lead).where(eq(schema.lead.name, 'Carol Danvers'));
+      kit.ai.enqueueConverse({ toolCalls: [{ name: 'draft_message', input: { record: 'carol danvers', template: 'intro' } }] }, { text: 'Saved.' });
+      const r = await ask('spidey', 'Draft an intro email to Carol Danvers');
+      expect(r.actions[0]).toMatchObject({ tool: 'draft_message', status: 'executed' });
+      const [draft] = await draftsOn('lead', carol!.id);
+      expect(draft).toMatchObject({ toName: 'Carol Danvers', template: 'intro' });
+
+      const drafts = await import('./modules/message-drafts.ts');
+      const spidey = await actorOf('spidey');
+      const edited = await drafts.updateDraft(kit.ctx, spidey, draft!.id, { subject: 'Hello from Kensium', rowVersion: draft!.rowVersion });
+      expect(edited.subject).toBe('Hello from Kensium');
+      await drafts.discardDraft(kit.ctx, spidey, draft!.id);
+      expect(await drafts.listDrafts(kit.ctx, spidey, { relatedType: 'lead', relatedId: carol!.id })).toEqual([]);
+    });
+
+    it('"send" is still refused, with no draft and no model call', async () => {
+      const before = await kit.ctx.db.select({ id: schema.messageDraft.id }).from(schema.messageDraft);
+      const r = await ask('widow', 'Send the follow-up email to Wakanda');
+      expect(r.answer).toMatch(/^I can't do that/);
+      expect(kit.ai.converseCalls).toHaveLength(0);
+      expect(await kit.ctx.db.select({ id: schema.messageDraft.id }).from(schema.messageDraft)).toHaveLength(before.length);
+    });
+
+    it('a person cannot draft on a record they cannot see', async () => {
+      kit.ai.enqueueConverse({ toolCalls: [{ name: 'draft_message', input: { record: 'wakanda inventory portal' } }] }, { text: 'Sorry.' });
+      const r = await ask('spidey', 'Draft a follow-up email for the Wakanda inventory portal');
+      expect(r.actions).toHaveLength(0);
+      expect(r.answer).toMatch(/can['’]?t see that record/i);
+    });
+  });
+
   describe('leads are full records', () => {
     it('a task and a note go on the lead itself and show on its timeline', async () => {
       const [carol] = await kit.ctx.db.select().from(schema.lead).where(eq(schema.lead.name, 'Carol Danvers'));

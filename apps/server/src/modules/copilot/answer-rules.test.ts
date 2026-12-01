@@ -20,12 +20,19 @@ describe('fixed refusal for send / share / sign / e-mail', () => {
     'Can you email the CFO the pricing?',
     'Sign the contract for Stark Industries',
     'Forward it to the customer',
+    'Email Pepper the proposal',
+    'Send a follow-up email to Wakanda',
   ])('refuses "%s" without the model', (q) => {
     expect(fixedRefusal(q)).toBe(EGRESS_REFUSAL);
   });
   it.each([
     'Draft a follow-up email to the buyer',
     'Write an email I can send to the CFO',
+    `Follow-up email to Wakanda ${String.fromCodePoint(0x2013)} inventory portal`,
+    'follow up email for stark',
+    'Proposal reminder email for Stark Industries',
+    'An email to Pepper about the proposal',
+    'Email draft for Carol Danvers',
     'What did the buyer say in their last email?',
     'Which proposals were sent but not viewed?',
     'Show my stalled deals',

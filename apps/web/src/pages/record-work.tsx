@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { dateTime, get, post } from '../lib/api.ts';
 import { Button, Field, formValues, Input, Query, Textarea, useAction } from '../lib/ui.tsx';
 import { Timeline } from './crm.tsx';
+import { EmailDrafts } from './email-drafts.tsx';
 
 export type WorkRecordType = 'deal' | 'company' | 'contact' | 'lead';
 interface TaskRow {
@@ -20,7 +21,7 @@ interface TaskRow {
  */
 export function RecordWork({ type, id, canWrite = true }: { type: WorkRecordType; id: string; canWrite?: boolean }) {
   const qc = useQueryClient();
-  const [tab, setTab] = useState<'tasks' | 'note' | 'timeline'>('tasks');
+  const [tab, setTab] = useState<'tasks' | 'note' | 'email' | 'timeline'>('tasks');
   const tasks = useQuery({ queryKey: ['tasks', type, id], queryFn: () => get<TaskRow[]>(`/tasks?relatedType=${type}&relatedId=${id}`) });
   const refresh = () => void qc.invalidateQueries();
   const addTask = useAction(
@@ -36,6 +37,7 @@ export function RecordWork({ type, id, canWrite = true }: { type: WorkRecordType
   const tabs = [
     ['tasks', 'Tasks'],
     ['note', 'Add a note'],
+    ['email', 'E-mail drafts'],
     ['timeline', 'Timeline'],
   ] as const;
   return (
@@ -131,6 +133,7 @@ export function RecordWork({ type, id, canWrite = true }: { type: WorkRecordType
         ) : (
           <p className="text-sm text-muted">You can view this record but not change it.</p>
         ))}
+      {tab === 'email' && <EmailDrafts type={type} id={id} canWrite={canWrite} />}
       {tab === 'timeline' && <Timeline type={type} id={id} />}
     </section>
   );

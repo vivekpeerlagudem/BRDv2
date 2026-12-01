@@ -66,6 +66,10 @@ export function collectSources(input: { answer: string; aliases: AliasBook; open
 const EGRESS_REQUEST =
   /^\s*(please\s+|can you\s+|could you\s+|would you\s+)?(send|share|sign|e-?mail|forward|mail)\b|\b(send|share|sign|e-?mail|forward)\s+(it|this|that|them|the|a|an|my|our|their|him|her|to)\b/i;
 const DRAFT_REQUEST = /\b(draft|prepare|write|compose)\b/i;
+/** "Follow-up email to Wakanda", "an email to Pepper", "email draft for Carol": a draft asked for by its noun. */
+const EMAIL_NOUN = /\b(?:follow[- ]?up|reminder|recap|intro(?:duction)?|thank[- ]you)\s+e-?mails?\b|\be-?mail\s+draft\b|^\s*(?:an?|the)\s+e-?mail\b/i;
+/** An explicit sending verb: never a draft request, whatever else the question says (unless it asks to write one). */
+const SEND_VERB = /\b(?:send|share|sign|forward)\b/i;
 export const EGRESS_REFUSAL =
   "I can't do that: the Copilot never sends, shares, signs or e-mails anything, and nothing leaves the CRM. I can prepare a draft for you to review and send yourself, or create a reminder task.";
 /**
@@ -77,7 +81,8 @@ const ADMIN_CHANGE_REQUEST =
 export const ADMIN_REFUSAL =
   "I can't do that: the Copilot can't change settings, roles or permissions, switch the AI on or off, or delete records. An admin can do that in the CRM under Administration.";
 export function fixedRefusal(question: string): string | null {
-  if (EGRESS_REQUEST.test(question) && !DRAFT_REQUEST.test(question)) return EGRESS_REFUSAL;
+  const asksForDraft = DRAFT_REQUEST.test(question) || (EMAIL_NOUN.test(question) && !SEND_VERB.test(question));
+  if (EGRESS_REQUEST.test(question) && !asksForDraft) return EGRESS_REFUSAL;
   return ADMIN_CHANGE_REQUEST.test(question) ? ADMIN_REFUSAL : null;
 }
 
