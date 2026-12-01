@@ -581,3 +581,6 @@ Next, in order:
 3. Review with agent-skills code-reviewer + test-engineer on `git diff main...HEAD`; fix findings.
 4. Update COPILOT-HANDOFF.md and COPILOT-PRD.md (known issues 1-3 fixed; new architecture parts; agent suite).
 5. Final short report (before -> after per requirement, eval results, what is not done).
+- 2026-12-01 07:45 IST: the agent version was started for manual testing from this worktree on OpenAI and crm_dev:
+  API http://localhost:3100 (PORT=3100 APP_ORIGIN=http://localhost:5373), web http://localhost:5373 (CRM_API_PORT=3100
+  CRM_WEB_PORT=5373); smoke check passed (move, e-mail draft, proposal draft). The old app on 3000/4173 is untouched.
