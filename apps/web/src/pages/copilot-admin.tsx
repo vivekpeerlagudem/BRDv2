@@ -11,7 +11,7 @@ import { Button, Card, Field, Input, PageHeader, Query, Table, useAction } from 
 interface Settings {
   enabled: boolean;
   roles: Record<'admin' | 'sales_manager' | 'salesperson', boolean>;
-  autonomy: Record<'create_task' | 'add_ai_note' | 'set_lead_score', boolean>;
+  autonomy: Record<'create_task' | 'add_ai_note' | 'set_lead_score' | 'move_deal_stage', boolean>;
   acceptSlaHours: number;
   escalationSlaHours: number;
   calendar: { workdays: number[]; start: string; end: string; holidays: string[] };
@@ -53,7 +53,12 @@ interface Usage {
 }
 
 const ROLE_LABEL = { admin: 'Admins', sales_manager: 'Sales managers', salesperson: 'Salespeople' } as const;
-const TOOL_LABEL = { create_task: 'Create follow-up tasks', add_ai_note: 'Add AI-generated notes', set_lead_score: 'Score leads' } as const;
+const TOOL_LABEL = {
+  create_task: 'Create follow-up tasks',
+  add_ai_note: 'Add AI-generated notes',
+  set_lead_score: 'Score leads',
+  move_deal_stage: 'Move own deals to another stage (others always need approval)',
+} as const;
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const cell = 'px-3 py-2 text-sm';
 

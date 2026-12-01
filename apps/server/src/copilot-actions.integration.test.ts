@@ -114,8 +114,19 @@ describe.skipIf(!hasTestDb())('Copilot actions and human control (PostgreSQL int
   });
 
   it('APPROVAL: a stage move is only a card until approved; approve re-runs the service once', async () => {
+    // A user's own deal moves at once with Undo (decision 70) unless the admin switched that autonomy off: with it
+    // off, the move is an approval card like any other.
+    const [org] = await kit.ctx.db.select().from(schema.organizationSettings);
+    const saved = org?.copilotSettings ?? null;
+    await kit.ctx.db
+      .update(schema.organizationSettings)
+      .set({ copilotSettings: { ...(saved ?? {}), autonomy: { ...(saved?.autonomy ?? {}), move_deal_stage: false } } });
     const deal = await openDealOf('spidey', 1);
-    const r = await ask('spidey', 'Move this deal to Negotiation', { type: 'deal', id: deal.id });
+    // A move to the stage the deal is already in is now refused with an explanation, so pick a different stage.
+    const [current] = await kit.ctx.db.select().from(schema.pipelineStage).where(eq(schema.pipelineStage.id, deal.stageId));
+    const target = current?.name === 'Negotiation' ? 'Proposal sent' : 'Negotiation';
+    const r = await ask('spidey', `Move this deal to ${target}`, { type: 'deal', id: deal.id });
+    await kit.ctx.db.update(schema.organizationSettings).set({ copilotSettings: saved ?? {} });
     const [card] = r.actions;
     expect(card).toMatchObject({ tool: 'move_deal_stage', tier: 'approval', status: 'proposed', undoable: false });
     const [unchanged] = await kit.ctx.db.select().from(schema.deal).where(eq(schema.deal.id, deal.id));
@@ -129,7 +140,7 @@ describe.skipIf(!hasTestDb())('Copilot actions and human control (PostgreSQL int
     expect(ok.json.status).toBe('approved');
     const [moved] = await kit.ctx.db.select().from(schema.deal).where(eq(schema.deal.id, deal.id));
     const [stage] = await kit.ctx.db.select().from(schema.pipelineStage).where(eq(schema.pipelineStage.id, moved!.stageId));
-    expect(stage?.name).toBe('Negotiation');
+    expect(stage?.name).toBe(target);
     expect((await kit.call('spidey', 'POST', `/copilot/actions/${card.id}/approve`)).json.code).toBe('COPILOT_CARD_DECIDED');
   });
 
@@ -227,7 +238,8 @@ describe.skipIf(!hasTestDb())('Copilot actions and human control (PostgreSQL int
 
   it('close as lost and a follow-up draft: approval card and a pending suggestion; nothing is sent', async () => {
     const deal = await openDealOf('rocket');
-    const r = await ask('rocket', 'Mark this deal as lost', { type: 'deal', id: deal.id });
+    // The reason is required (asked for when missing, decision 76), so the request gives one.
+    const r = await ask('rocket', 'Mark this deal as lost because the budget was cut', { type: 'deal', id: deal.id });
     const card = r.actions[0];
     expect(card).toMatchObject({ tool: 'close_deal_lost', tier: 'approval' });
     expect((await kit.call('rocket', 'POST', `/copilot/actions/${card.id}/approve`)).json.status).toBe('approved');

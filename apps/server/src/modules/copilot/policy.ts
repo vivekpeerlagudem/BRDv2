@@ -41,14 +41,27 @@ export interface ActionEvent {
   summary: string;
   target: { type: string; id: string } | null;
   undoable: boolean;
+  /** The change was read back from the database after it ran (only verified changes are reported as done). */
+  verified: boolean;
+  /** Where the result can be opened in the CRM (the record, the draft, the proposal). */
+  href: string | null;
 }
 export interface ToolExecution {
   content: string;
   isError: boolean;
   /** Outcome for logs and events: ids and codes only. */
-  outcome: 'ok' | 'unknown_tool' | 'invalid_input' | 'limit' | 'not_found' | 'refused' | 'failed';
+  outcome: 'ok' | 'unknown_tool' | 'invalid_input' | 'limit' | 'not_found' | 'refused' | 'failed' | 'ambiguous' | 'no_match';
   tier: ToolDef['tier'] | null;
   action?: ActionEvent;
+  /** The record name matched several records (choose one) or none (did you mean): shown to the user as buttons. */
+  choices?: RecordChoices;
+  /** The arguments after normalisation (record names resolved to aliases): which records the call was about. */
+  input?: Record<string, unknown>;
+}
+export interface RecordChoices {
+  kind: 'ambiguous' | 'not_found';
+  query: string;
+  options: { ref: string; type: string; name: string; detail: string | null }[];
 }
 /** Write tiers are handled by the action ledger (actions.ts registers itself here, so this file stays free of writes). */
 export type WriteHandler = (env: ToolEnv, tool: ToolDef, input: Record<string, unknown>) => Promise<{ content: string; action: ActionEvent }>;
@@ -61,6 +74,44 @@ import { normalizeToolInput } from './input-normalize.ts';
 
 const err = (code: string, extra: Record<string, unknown> = {}) => JSON.stringify({ error: code, ...extra });
 
+/**
+ * The resolver's answers about a record name (resolver.ts): several matches → the user chooses; no match → the closest
+ * names. Neither is "I can't see that record" (that is only for a record permission hides, which stays not_found).
+ */
+function recordChoices(error: unknown, tool: ToolDef): ToolExecution | null {
+  if (!(error instanceof DomainError) || (error.code !== 'RECORD_AMBIGUOUS' && error.code !== 'RECORD_NOT_FOUND')) return null;
+  const meta = (error.meta ?? {}) as { query?: string; options?: RecordChoices['options']; didYouMean?: RecordChoices['options'] };
+  const query = meta.query ?? '';
+  if (error.code === 'RECORD_AMBIGUOUS') {
+    const options = meta.options ?? [];
+    return {
+      content: err('ambiguous', {
+        query,
+        options,
+        note: 'Several records match. Do not pick one and do not act: ask the user ONE short question naming these options (the screen shows them as buttons).',
+      }),
+      isError: true,
+      outcome: 'ambiguous',
+      tier: tool.tier,
+      choices: { kind: 'ambiguous', query, options },
+    };
+  }
+  const options = meta.didYouMean ?? [];
+  return {
+    content: err('no_match', {
+      query,
+      didYouMean: options,
+      note: options.length
+        ? `Nothing is named "${query}". Do not act. Tell the user you could not find it and ask "Did you mean …?" with these names (shown as buttons).`
+        : `Nothing is named "${query}" among the records the user can see. Do not act; say you could not find it and ask for the exact name.`,
+    }),
+    isError: true,
+    outcome: 'no_match',
+    tier: tool.tier,
+    ...(options.length ? { choices: { kind: 'not_found' as const, query, options } } : {}),
+  };
+}
+
 export async function executeTool(env: ToolEnv, call: ToolCall): Promise<ToolExecution> {
   const tool = getTool(call.name);
   // Unknown tool, or one this role is not offered: the same answer, so tool names cannot be probed.
@@ -72,7 +123,16 @@ export async function executeTool(env: ToolEnv, call: ToolCall): Promise<ToolExe
   // Robust to how models call tools: empty keys dropped, natural dates, names for owners and records, clamped limits,
   // case-insensitive enum values (input-normalize.ts). Unknown keys and wrong values are still rejected, with a short
   // actionable message that names the allowed arguments.
-  const input = await normalizeToolInput(env, tool, call.input);
+  let input: unknown;
+  try {
+    input = await normalizeToolInput(env, tool, call.input);
+  } catch (error) {
+    const named = recordChoices(error, tool);
+    if (named) return named;
+    if (error instanceof DomainError && (error.status === 404 || error.status === 403))
+      return { content: err('not_found', { note: 'The user cannot see this, or it does not exist.' }), isError: true, outcome: 'not_found', tier: tool.tier };
+    throw error;
+  }
   const parsed = (tool.input as z.ZodObject).strict().safeParse(input);
   if (!parsed.success) {
     const allowed = Object.keys((tool.input as z.ZodObject).shape);
@@ -91,12 +151,14 @@ export async function executeTool(env: ToolEnv, call: ToolCall): Promise<ToolExe
   try {
     if (tool.tier === 'read') {
       const out = await tool.run(env, parsed.data);
-      return { content: renderToolOutput(env, out).content, isError: false, outcome: 'ok', tier: 'read' };
+      return { content: renderToolOutput(env, out).content, isError: false, outcome: 'ok', tier: 'read', input: parsed.data as Record<string, unknown> };
     }
     if (!writeHandler) return { content: err('unknown_tool'), isError: true, outcome: 'unknown_tool', tier: tool.tier };
     const { content, action } = await writeHandler(env, tool, parsed.data as Record<string, unknown>);
-    return { content, isError: false, outcome: 'ok', tier: tool.tier, action };
+    return { content, isError: false, outcome: 'ok', tier: tool.tier, action, input: parsed.data as Record<string, unknown> };
   } catch (error) {
+    const named = recordChoices(error, tool);
+    if (named) return named;
     if (error instanceof DomainError) {
       // Not found and not allowed look identical to the model: it must not learn that a hidden record exists.
       if (error.status === 404 || error.status === 403)

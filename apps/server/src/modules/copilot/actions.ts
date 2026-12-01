@@ -25,10 +25,12 @@ import * as ai from '../ai.ts';
 import * as crm from '../crm.ts';
 import { reversalConflicts } from '../domain.ts';
 import { type ActionEvent, CAPS, setWriteHandler } from './policy.ts';
+import { normalizeName, similarity } from './resolver.ts';
 import { SCORING_VERSION, type ScoreInput, scoreLead } from './scoring.ts';
 import { loadCopilotSettings } from './settings.ts';
 import { cleanAnswer, looksLikeInjection } from './text.ts';
 import { ALL, notVisible, type RecordRef, refInput, registerTools, type Tier, type ToolDef, type ToolEnv } from './tools.ts';
+import { hrefFor, verifyWrite } from './verify.ts';
 
 const HOUR = 3_600_000;
 const CARD_TTL_MS = 24 * HOUR;
@@ -51,6 +53,8 @@ interface Prepared {
   summary: string;
   /** True when the write carries text the model wrote (titles, notes, reasons). */
   freeText: boolean;
+  /** This call's tier when it depends on the record (a stage move on the user's own deal is auto, else approval). */
+  tier?: Tier;
 }
 interface Executed {
   result: Record<string, unknown>;
@@ -84,11 +88,11 @@ const quote = (s: string) => `"${s.length > 60 ? `${s.slice(0, 60)}…` : s}"`;
 /** Model-written free text: plain text only (no links, images, markup), length-capped. */
 const plain = (s: string, max: number) => cleanAnswer(s).text.replace(/\s+/g, ' ').trim().slice(0, max);
 
-/** Resolves an alias to a deal, company or person the user can see — through the scoped services. */
-async function relatedRecord(env: ToolEnv, alias: string): Promise<RecordRef & { type: 'deal' | 'company' | 'contact'; rowVersion: number }> {
+/** Resolves an alias to a deal, lead, company or person the user can see — through the scoped services. */
+async function relatedRecord(env: ToolEnv, alias: string): Promise<RecordRef & { type: 'deal' | 'company' | 'contact' | 'lead'; rowVersion: number }> {
   const ref = env.turn.aliases.resolve(alias, 'deal', 'company', 'contact', 'lead');
-  if (ref.type === 'lead') throw rule('UNSUPPORTED_TARGET', 'Tasks, notes and activities go on a deal, company or person, not on a lead.');
   const { ctx, actor } = env;
+  if (ref.type === 'lead') return { ...ref, type: 'lead', rowVersion: (await crm.getLead(ctx, actor, ref.id)).rowVersion };
   if (ref.type === 'deal') return { ...ref, type: 'deal', rowVersion: (await crm.getDeal(ctx, actor, ref.id)).rowVersion };
   if (ref.type === 'company') return { ...ref, type: 'company', rowVersion: (await crm.getCompany(ctx, actor, ref.id)).rowVersion };
   return { ...ref, type: 'contact', rowVersion: (await crm.getContact(ctx, actor, ref.id)).rowVersion };
@@ -230,10 +234,10 @@ const createTask = write(
   {
     name: 'create_task',
     description:
-      'Create a follow-up task for the user on a deal, company or person (AUTO: done at once, the user can undo it). Use for reminders and next steps. Due date YYYY-MM-DD.',
+      'Create a follow-up task for the user on a deal, lead, company or person (AUTO: done at once, the user can undo it). Use for reminders and next steps. Due date YYYY-MM-DD.',
     tier: 'auto',
     roles: ALL,
-    input: z.object({ related: refInput('the deal, company or person'), title: z.string().trim().min(3).max(120), due: isoDay }),
+    input: z.object({ related: refInput('the deal, lead, company or person'), title: z.string().trim().min(3).max(120), due: isoDay }),
   },
   async (env, input) => {
     const r = await relatedRecord(env, input.related);
@@ -270,10 +274,10 @@ const addAiNote = write(
   {
     name: 'add_ai_note',
     description:
-      'Save a short note on a deal, company or person, labelled "AI-generated" (AUTO: done at once, the user can undo it). Plain text, at most 1,000 characters.',
+      'Save a short note on a deal, lead, company or person, labelled "AI-generated" (AUTO: done at once, the user can undo it). Plain text, at most 1,000 characters.',
     tier: 'auto',
     roles: ALL,
-    input: z.object({ related: refInput('the deal, company or person'), text: z.string().trim().min(3).max(1000) }),
+    input: z.object({ related: refInput('the deal, lead, company or person'), text: z.string().trim().min(3).max(1000) }),
   },
   async (env, input) => {
     const r = await relatedRecord(env, input.related);
@@ -448,37 +452,84 @@ const convertLead = write(
     return { result: r as Record<string, unknown> };
   },
 );
+/** Plain-language stage names: "proposal" → Proposal sent, "negotiating" → Negotiation, "qualified" → Qualification. */
+function findStage(stages: { id: string; name: string; kind: string; pipelineId: string }[], pipelineId: string, name: string) {
+  const mine = stages.filter((s) => s.pipelineId === pipelineId);
+  const want = normalizeName(name)
+    .replace(/\bstage\b/g, '')
+    .trim();
+  const exact = mine.find((s) => normalizeName(s.name) === want);
+  if (exact) return exact;
+  const ranked = mine.map((s) => ({ s, score: Math.max(similarity(want, s.name), normalizeName(s.name).startsWith(want.slice(0, 5)) ? 0.8 : 0) }));
+  ranked.sort((a, b) => b.score - a.score);
+  return ranked[0] && ranked[0].score >= 0.6 ? ranked[0].s : null;
+}
 const moveDealStage = write(
   {
     name: 'move_deal_stage',
-    description: 'Move an open deal to another open stage, by stage name (APPROVAL). Closing a deal is not a stage move.',
+    description:
+      'Move an open deal to another open stage by stage name ("proposal", "negotiation"). Give fromStage when the user says "from X to Y". The user\'s OWN deal moves at once (AUTO, with Undo); anyone else\'s deal becomes an APPROVAL card. Closing a deal is not a stage move.',
     tier: 'approval',
     roles: ALL,
-    input: z.object({ deal: refInput('the deal'), stage: z.string().trim().min(2).max(60) }),
+    input: z.object({
+      deal: refInput('the deal'),
+      stage: z.string().trim().min(2).max(60),
+      fromStage: z.string().trim().min(2).max(60).optional(),
+    }),
   },
   async (env, input) => {
     const { ref, deal } = await visibleDeal(env, input.deal);
+    if (deal.status !== 'open') throw rule('DEAL_CLOSED', `${ref.label} is already closed (${deal.status}); reopen it in the CRM first.`);
     const { stages } = await crm.getPipeline(env.ctx);
-    const stage = stages.find((s) => s.pipelineId === deal.pipelineId && s.kind === 'open' && s.name.toLowerCase() === input.stage.toLowerCase());
-    if (!stage)
-      throw rule(
-        'STAGE_NOT_FOUND',
-        `No open stage named ${quote(input.stage)}. Open stages: ${stages
-          .filter((s) => s.pipelineId === deal.pipelineId && s.kind === 'open')
-          .map((s) => s.name)
-          .join(', ')}`,
-      );
+    const open = stages.filter((s) => s.pipelineId === deal.pipelineId && s.kind === 'open');
+    const target = findStage(stages, deal.pipelineId, input.stage);
+    const current = stages.find((s) => s.id === deal.stageId);
+    if (target && target.kind === 'won')
+      throw rule('CLOSE_WON_NOT_ALLOWED', 'Marking a deal as won is not possible through the Copilot: do it on the deal page.');
+    if (target && target.kind === 'lost') throw rule('USE_CLOSE_LOST', 'To close a deal as lost, ask to close it as lost with a reason.');
+    if (!target) throw rule('STAGE_NOT_FOUND', `No open stage named ${quote(input.stage)}. Open stages: ${open.map((s) => s.name).join(', ')}`);
+    if (input.fromStage) {
+      const from = findStage(stages, deal.pipelineId, input.fromStage);
+      if (from && from.id !== deal.stageId)
+        throw rule(
+          'NOT_IN_FROM_STAGE',
+          `${ref.label} is in ${current?.name ?? 'another stage'}, not ${from.name}, so it was not moved. Move it from ${current?.name} instead?`,
+        );
+    }
+    if (target.id === deal.stageId) throw rule('ALREADY_IN_STAGE', `${ref.label} is already in ${target.name}.`);
+    const own = deal.ownerId === env.actor.userId && env.settings.autonomy.move_deal_stage;
     return {
-      args: { dealId: ref.id, stageId: stage.id, rowVersion: deal.rowVersion },
+      args: { dealId: ref.id, stageId: target.id, fromStageId: deal.stageId, rowVersion: deal.rowVersion },
       target: { type: 'deal', id: ref.id },
       rowVersion: deal.rowVersion,
-      summary: `Move ${ref.label} to ${stage.name}`,
+      summary: `Move ${ref.label} from ${current?.name ?? 'its stage'} to ${target.name}`,
       freeText: false,
+      tier: own ? 'auto' : 'approval',
     };
   },
   async (ctx, actor, a) => {
-    await crm.moveDealStage(ctx, actor, a.dealId as string, a.stageId as string, a.rowVersion as number);
-    return { result: { dealId: a.dealId } };
+    // Approve may be a later click: move from wherever the deal is now (the card expires if the deal changed).
+    const deal = await crm.getDeal(ctx, actor, a.dealId as string);
+    const [was] = await ctx.db
+      .select({ stageEnteredAt: schema.deal.stageEnteredAt, lastActivityAt: schema.deal.lastActivityAt })
+      .from(schema.deal)
+      .where(eq(schema.deal.id, a.dealId as string));
+    const moved = await crm.moveDealStage(ctx, actor, a.dealId as string, a.stageId as string, deal.rowVersion, { via: 'copilot' });
+    return {
+      result: { dealId: a.dealId, stageId: a.stageId },
+      undo: {
+        kind: 'restore_stage',
+        targetId: a.dealId as string,
+        after: { stageId: moved.stageId, rowVersion: moved.rowVersion },
+        // What Undo puts back: the stage, how long it had been there, its last activity and a stalled flag the move cleared.
+        before: {
+          stageId: deal.stageId,
+          stageEnteredAt: was?.stageEnteredAt?.toISOString() ?? null,
+          lastActivityAt: was?.lastActivityAt?.toISOString() ?? null,
+          movedAt: ctx.now().toISOString(),
+        },
+      },
+    };
   },
 );
 const patchDeal = write(
@@ -575,11 +626,11 @@ const logActivity = write(
   {
     name: 'log_activity',
     description:
-      'Log a call or meeting that took place, on a deal, company or person (APPROVAL: a person must confirm the contact happened, because it stops the first-contact clock).',
+      'Log a call or meeting that took place, on a deal, lead, company or person (APPROVAL: a person must confirm the contact happened, because it stops the first-contact clock).',
     tier: 'approval',
     roles: ALL,
     input: z.object({
-      related: refInput('the deal, company or person'),
+      related: refInput('the deal, lead, company or person'),
       kind: z.enum(['call', 'meeting']),
       summary: z.string().trim().min(2).max(255),
       occurredOn: isoDay.optional(),
@@ -716,7 +767,28 @@ export const toEvent = (ctx: AppContext, r: ActionRow): ActionEvent => ({
   summary: r.summary,
   target: r.targetType && r.targetId ? { type: r.targetType, id: r.targetId } : null,
   undoable: undoableNow(ctx, r),
+  verified: (r.result as { verified?: unknown } | null)?.verified === true,
+  href: hrefFor(r.targetType && r.targetId ? { type: r.targetType, id: r.targetId } : null, r.result as Record<string, unknown> | null),
 });
+
+/**
+ * The actor a Copilot write runs as: the real user (same permissions, checked again by the CRM service), named
+ * "Copilot on behalf of <user>" so the timeline shows who did it.
+ */
+export const onBehalfOf = (actor: UserActor): UserActor => ({ ...actor, name: `Copilot on behalf of ${actor.name}` });
+/** Runs a write and reads it back; a change that is not in the database afterwards is a failure, never "done". */
+async function executeVerified(
+  ctx: AppContext,
+  actor: UserActor,
+  w: WriteTool,
+  args: Record<string, unknown>,
+  meta: { actionId: string; runId: string | null },
+) {
+  const done = await w.execute(ctx, onBehalfOf(actor), args, meta);
+  if (!(await verifyWrite(ctx, w.def.name, args, done.result)))
+    throw new DomainError('COPILOT_NOT_VERIFIED', 500, 'The change could not be confirmed in the CRM, so it is not reported as done.');
+  return { ...done, result: { ...done.result, verified: true } };
+}
 const keyOf = (prefix: string, tool: string, p: Prepared) =>
   `${prefix}:${tool}:${p.target?.id ?? '-'}:${createHash('sha256').update(JSON.stringify(p.args)).digest('hex').slice(0, 16)}`;
 
@@ -747,7 +819,7 @@ async function handleWrite(env: ToolEnv, tool: ToolDef, input: Record<string, un
   if (!w) throw notVisible();
   const { ctx, actor, turn } = env;
   const p = await w.prepare(env, input);
-  let tier: Tier = tool.tier;
+  let tier: Tier = p.tier ?? tool.tier;
   let why: string | null = null;
   if (tier === 'auto' && !env.settings.autonomy[tool.name as keyof typeof env.settings.autonomy]) {
     tier = 'approval';
@@ -817,7 +889,7 @@ async function handleWrite(env: ToolEnv, tool: ToolDef, input: Record<string, un
     .values({ ...base, tier: tier as 'auto' | 'draft', status: 'proposed', expiresAt: new Date(now.getTime() + CARD_TTL_MS) }) // expires if the run dies mid-write
     .returning();
   try {
-    const done = await w.execute(ctx, actor, p.args, { actionId: row!.id, runId: turn.runId });
+    const done = await executeVerified(ctx, actor, w, p.args, { actionId: row!.id, runId: turn.runId });
     const [updated] = await ctx.db
       .update(agentAction)
       .set({
@@ -885,7 +957,7 @@ export async function approveAction(ctx: AppContext, actor: UserActor, id: strin
     .returning({ id: agentAction.id });
   if (!claimed.length) throw conflict('COPILOT_CARD_DECIDED', 'This card was already decided.');
   try {
-    const done = await w.execute(ctx, actor, row.args, { actionId: id, runId: row.runId });
+    const done = await executeVerified(ctx, actor, w, row.args, { actionId: id, runId: row.runId });
     const [updated] = await ctx.db
       .update(agentAction)
       .set({ status: 'approved', result: done.result, updatedAt: ctx.now() })
@@ -950,6 +1022,44 @@ export async function undoAction(ctx: AppContext, actor: UserActor, id: string) 
         summary: 'AI-generated note removed (Copilot change undone)',
         anchors: anchorFor(n),
       });
+    } else if (recipe.kind === 'restore_stage') {
+      // Back to the stage it came from — only if nobody changed the deal since (same stage, same version).
+      const [d] = await u.tx.select().from(schema.deal).where(eq(schema.deal.id, recipe.targetId)).for('update');
+      if (!d) throw conflict('UNDO_CONFLICT', 'The deal no longer exists.');
+      if (d.status !== 'open') throw conflict('UNDO_CONFLICT', 'The deal was closed after the Copilot moved it, so the move cannot be undone.');
+      changed(reversalConflicts(recipe.after ?? {}, { stageId: d.stageId, rowVersion: d.rowVersion }));
+      const before = recipe.before as { stageId: string; stageEnteredAt?: string | null; lastActivityAt?: string | null; movedAt?: string };
+      const back = before.stageId;
+      const [stage] = await u.tx.select().from(schema.pipelineStage).where(eq(schema.pipelineStage.id, back));
+      await u.tx
+        .update(schema.deal)
+        .set({
+          stageId: back,
+          stageEnteredAt: before.stageEnteredAt ? new Date(before.stageEnteredAt) : ctx.now(),
+          ...(before.movedAt ? { lastActivityAt: before.lastActivityAt ? new Date(before.lastActivityAt) : null } : {}),
+          updatedAt: ctx.now(),
+          updatedBy: actor.userId,
+          rowVersion: sql`${schema.deal.rowVersion} + 1`,
+        })
+        .where(eq(schema.deal.id, d.id));
+      // A stalled flag the move cleared comes back (the deal is as quiet as it was).
+      if (before.movedAt)
+        await u.tx
+          .update(schema.dealFlag)
+          .set({ clearedAt: null })
+          .where(and(eq(schema.dealFlag.dealId, d.id), eq(schema.dealFlag.kind, 'stalled'), eq(schema.dealFlag.clearedAt, new Date(before.movedAt))));
+      await u.tx
+        .insert(schema.dealStageHistory)
+        .values({ dealId: d.id, fromStageId: d.stageId, toStageId: back, actorType: 'user', actorUserId: actor.userId });
+      await u.timeline({
+        eventType: 'stage_changed',
+        source: { type: 'deal', id: d.id },
+        summary: `Stage changed back to ${stage?.name ?? 'the previous stage'} (Copilot move undone)`,
+        anchors: [
+          { type: 'deal', id: d.id },
+          { type: 'company', id: d.companyId },
+        ],
+      });
     } else {
       const after = recipe.after as { recordType: 'lead' | 'deal'; score: number; band: string; scoredAt: string };
       const [s] = await u.tx
@@ -978,7 +1088,7 @@ export async function undoAction(ctx: AppContext, actor: UserActor, id: string) 
   ctx.logger.info({ actionId: id, tool: row.tool, tier: 'auto', outcome: 'undone' }, 'copilot action decided');
   return toEvent(ctx, updated);
 }
-const anchorFor = (r: { relatedType: string; relatedId: string }) => [{ type: r.relatedType as 'deal' | 'company' | 'contact', id: r.relatedId }];
+const anchorFor = (r: { relatedType: string; relatedId: string }) => [{ type: r.relatedType as 'deal' | 'company' | 'contact' | 'lead', id: r.relatedId }];
 
 /** Lists the user's own cards ("pending") or automatic changes ("done", last 30 days). */
 export async function listActions(ctx: AppContext, actor: UserActor, view: 'pending' | 'done') {

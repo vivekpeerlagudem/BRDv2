@@ -18,7 +18,7 @@ const optionalText = (max: number) => z.string().trim().max(max).optional();
 const email = z.email().max(254);
 const moneyString = z.string().regex(/^\d{1,16}(\.\d{1,2})?$/, 'must be an amount like 1234.50');
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be YYYY-MM-DD');
-const relatedType = z.enum(['company', 'contact', 'deal']);
+const relatedType = z.enum(['company', 'contact', 'deal', 'lead']);
 
 export const pageQuerySchema = z.object({
   q: z.string().trim().max(200).optional(),
@@ -120,6 +120,24 @@ export const taskInput = z.object({
   dueAt: z.iso.datetime({ offset: true }),
 });
 export const noteInput = z.object({ body: z.string().trim().min(1).max(20000), relatedType, relatedId: uuid });
+/** E-mail drafts saved on a record (the CRM never sends them). */
+export const messageTemplates = ['follow_up', 'proposal_reminder', 'meeting_recap', 'intro', 'custom'] as const;
+export const messageDraftInput = z.object({
+  relatedType,
+  relatedId: uuid,
+  toName: optionalText(200),
+  toEmail: z.email().max(320).optional(),
+  subject: z.string().trim().min(1).max(200),
+  body: z.string().trim().min(1).max(20000),
+  template: z.enum(messageTemplates).default('custom'),
+});
+export const messageDraftPatch = z.object({
+  subject: z.string().trim().min(1).max(200).optional(),
+  body: z.string().trim().min(1).max(20000).optional(),
+  toName: z.string().trim().max(200).nullable().optional(),
+  toEmail: z.email().max(320).nullable().optional(),
+  rowVersion: z.number().int().min(1),
+});
 export const activityInput = z.object({
   kind: z.enum(['call', 'meeting']),
   occurredAt: z.iso.datetime({ offset: true }),

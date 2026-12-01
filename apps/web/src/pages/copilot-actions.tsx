@@ -4,7 +4,7 @@
  *  - "Done by Copilot": automatic changes, each with Undo for 7 days (refused if the record changed since).
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, Check, Clock, Undo2, X } from 'lucide-react';
+import { ArrowRight, Bot, Check, CheckCheck, Clock, Undo2, X } from 'lucide-react';
 import { useState } from 'react';
 import { dateTime, get, post } from '../lib/api.ts';
 import { Badge, Button, EmptyState, PageHeader, Query, Table, useAction } from '../lib/ui.tsx';
@@ -17,6 +17,10 @@ export interface CopilotAction {
   summary: string;
   target: { type: string; id: string } | null;
   undoable: boolean;
+  /** Read back from the database after it ran. */
+  verified?: boolean;
+  /** Where the result opens (the record, the draft's record, the proposal). */
+  href?: string | null;
 }
 interface LedgerRow extends CopilotAction {
   createdAt: string;
@@ -68,16 +72,31 @@ function useDecide(id: string, onDone: (status: string) => void) {
   return { approve, reject, undo };
 }
 
-export function ActionCard({ action }: { action: CopilotAction }) {
+/** A result card in the panel: what the Copilot did or proposes, its state, and what you can do with it. */
+export function ActionCard({ action, onOpen }: { action: CopilotAction; onOpen?: (href: string) => void }) {
   const [status, setStatus] = useState(action.status);
   const { approve, reject, undo } = useDecide(action.id, setStatus);
+  const label = status === 'executed' && action.tier === 'draft' ? 'Draft saved' : (STATUS_LABEL[status] ?? status);
+  const checked = (status === 'executed' || status === 'approved') && (action.verified || status === 'approved');
   return (
     <div className="rounded-lg border border-line bg-surface px-3 py-2.5 text-sm" data-testid="copilot-action">
       <div className="flex items-start gap-2">
         <Bot className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden />
         <p className="flex-1 text-ink">{action.summary}</p>
-        <Badge tone={tone(status)}>{STATUS_LABEL[status] ?? status}</Badge>
+        <Badge tone={tone(status)}>{label}</Badge>
       </div>
+      {checked && (
+        <p className="mt-1 flex items-center gap-1 pl-6 text-xs text-ok">
+          <CheckCheck className="size-3.5" aria-hidden /> Checked in the CRM
+        </p>
+      )}
+      {action.href && onOpen && status !== 'failed' && status !== 'rejected' && (
+        <div className="mt-2 flex justify-end">
+          <Button variant="secondary" className="h-7" onClick={() => onOpen(action.href as string)}>
+            Open <ArrowRight className="size-3.5" aria-hidden />
+          </Button>
+        </div>
+      )}
       {status === 'proposed' && action.tier === 'approval' && (
         <div className="mt-2 flex justify-end gap-2">
           <Button variant="secondary" className="h-7" onClick={() => reject.run(undefined)} disabled={reject.busy || approve.busy}>

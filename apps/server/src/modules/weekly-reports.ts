@@ -498,8 +498,8 @@ export async function listWeeklyReports(ctx: AppContext, actor: UserActor, q: z.
 
 /** Labels (and CRM links) for the ids a statement cites, taken from the frozen snapshot. */
 /** Where a task lives in the CRM: the page of the opportunity, company or person it belongs to. */
-const RECORD_PATH = { deal: 'deals', company: 'companies', contact: 'contacts' } as const;
-export function taskLink(task: { relatedType?: 'company' | 'contact' | 'deal'; relatedId?: string } | undefined): string | null {
+const RECORD_PATH = { deal: 'deals', company: 'companies', contact: 'contacts', lead: 'leads' } as const;
+export function taskLink(task: { relatedType?: 'company' | 'contact' | 'deal' | 'lead'; relatedId?: string } | undefined): string | null {
   return task?.relatedType && task.relatedId ? `/${RECORD_PATH[task.relatedType]}/${task.relatedId}` : null;
 }
 

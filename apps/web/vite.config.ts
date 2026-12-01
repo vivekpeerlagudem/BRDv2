@@ -20,12 +20,13 @@ const buyerEntry = (): Plugin => ({
   },
 });
 
-const api = 'http://localhost:3000';
+// CRM_API_PORT / CRM_WEB_PORT let a second checkout run beside the usual one (e2e on other ports); defaults unchanged.
+const api = `http://localhost:${process.env.CRM_API_PORT ?? '3000'}`;
 export default defineConfig({
   plugins: [react(), tailwindcss(), buyerEntry()],
   build: { rollupOptions: { input: { index: 'index.html', buyer: 'buyer.html' } } },
   server: {
-    port: 5273,
+    port: Number(process.env.CRM_WEB_PORT ?? 5273),
     strictPort: true,
     proxy: { '/api': api, '/auth': api, '/public': api, '/dev': api },
   },

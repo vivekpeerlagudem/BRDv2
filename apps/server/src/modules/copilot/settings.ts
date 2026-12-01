@@ -9,7 +9,8 @@ import { DEFAULT_FOCUS_INDUSTRIES } from './scoring.ts';
 export interface ResolvedCopilotSettings {
   enabled: boolean;
   roles: Record<CopilotRole, boolean>;
-  autonomy: Record<'create_task' | 'add_ai_note' | 'set_lead_score', boolean>;
+  /** move_deal_stage: the user's OWN deals move at once with Undo; anyone else's always need an approval card. */
+  autonomy: Record<'create_task' | 'add_ai_note' | 'set_lead_score' | 'move_deal_stage', boolean>;
   acceptSlaHours: number;
   escalationSlaHours: number;
   calendar: { workdays: number[]; start: string; end: string; holidays: string[] };
@@ -30,6 +31,7 @@ export function resolveCopilotSettings(raw: CopilotSettings | null | undefined):
       create_task: r.autonomy?.create_task ?? true,
       add_ai_note: r.autonomy?.add_ai_note ?? true,
       set_lead_score: r.autonomy?.set_lead_score ?? true,
+      move_deal_stage: r.autonomy?.move_deal_stage ?? true,
     },
     acceptSlaHours: r.acceptSlaHours ?? 4,
     escalationSlaHours: r.escalationSlaHours ?? 4,

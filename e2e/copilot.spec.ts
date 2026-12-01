@@ -101,9 +101,11 @@ test('salesperson: streamed answer with sources, Undo of an automatic change, an
 
 test('sales manager: approves a stage move proposed by the Copilot', async ({ browser }) => {
   await as(browser, CAP, async (page) => {
-    // An open deal of the team that is NOT already in Negotiation, so a stage move can be proposed.
-    const deals = (await apiCall(page, 'GET', '/api/v1/deals?status=open&limit=100')).json.items as { id: string; name: string; stageName: string }[];
-    const deal = deals.find((d) => !d.name.includes('CNRY-') && d.stageName !== 'Negotiation');
+    // An open deal of a TEAMMATE (the manager's own deals move at once with Undo) that is NOT already in Negotiation,
+    // so the stage move is an approval card.
+    const me = (await apiCall(page, 'GET', '/api/v1/me')).json;
+    const deals = (await apiCall(page, 'GET', '/api/v1/deals?status=open&limit=100')).json.items as { id: string; name: string; stageName: string; ownerId: string }[];
+    const deal = deals.find((d) => !d.name.includes('CNRY-') && d.stageName !== 'Negotiation' && d.ownerId !== me.user.id);
     if (!deal) throw new Error('no open team deal outside Negotiation');
     await page.goto(`/deals/${deal.id}`);
     await ask(page, 'Move this deal to Negotiation');

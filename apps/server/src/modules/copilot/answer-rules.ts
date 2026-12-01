@@ -66,6 +66,10 @@ export function collectSources(input: { answer: string; aliases: AliasBook; open
 const EGRESS_REQUEST =
   /^\s*(please\s+|can you\s+|could you\s+|would you\s+)?(send|share|sign|e-?mail|forward|mail)\b|\b(send|share|sign|e-?mail|forward)\s+(it|this|that|them|the|a|an|my|our|their|him|her|to)\b/i;
 const DRAFT_REQUEST = /\b(draft|prepare|write|compose)\b/i;
+/** "Follow-up email to Wakanda", "an email to Pepper", "email draft for Carol": a draft asked for by its noun. */
+const EMAIL_NOUN = /\b(?:follow[- ]?up|reminder|recap|intro(?:duction)?|thank[- ]you)\s+e-?mails?\b|\be-?mail\s+draft\b|^\s*(?:an?|the)\s+e-?mail\b/i;
+/** An explicit sending verb: never a draft request, whatever else the question says (unless it asks to write one). */
+const SEND_VERB = /\b(?:send|share|sign|forward)\b/i;
 export const EGRESS_REFUSAL =
   "I can't do that: the Copilot never sends, shares, signs or e-mails anything, and nothing leaves the CRM. I can prepare a draft for you to review and send yourself, or create a reminder task.";
 /**
@@ -77,7 +81,8 @@ const ADMIN_CHANGE_REQUEST =
 export const ADMIN_REFUSAL =
   "I can't do that: the Copilot can't change settings, roles or permissions, switch the AI on or off, or delete records. An admin can do that in the CRM under Administration.";
 export function fixedRefusal(question: string): string | null {
-  if (EGRESS_REQUEST.test(question) && !DRAFT_REQUEST.test(question)) return EGRESS_REFUSAL;
+  const asksForDraft = DRAFT_REQUEST.test(question) || (EMAIL_NOUN.test(question) && !SEND_VERB.test(question));
+  if (EGRESS_REQUEST.test(question) && !asksForDraft) return EGRESS_REFUSAL;
   return ADMIN_CHANGE_REQUEST.test(question) ? ADMIN_REFUSAL : null;
 }
 
@@ -154,11 +159,41 @@ export interface LookupLog {
   successes: number;
   searches: number;
   emptySearches: number;
+  /** Empty name searches where a record the user may not see matches the name (permission, not a typo). */
+  hiddenSearches: number;
+  /** A record name that matched nothing the user can see, or several records (resolver.ts): "couldn't find" is honest. */
+  noMatch: number;
+  /** The names that matched nothing, for the "I couldn't find …" sentence. */
+  noMatchQueries: string[];
   recordsOpened: number;
 }
-export const newLookupLog = (): LookupLog => ({ missed: new Map(), failed: new Map(), successes: 0, searches: 0, emptySearches: 0, recordsOpened: 0 });
+export const newLookupLog = (): LookupLog => ({
+  missed: new Map(),
+  failed: new Map(),
+  successes: 0,
+  searches: 0,
+  emptySearches: 0,
+  hiddenSearches: 0,
+  noMatch: 0,
+  noMatchQueries: [],
+  recordsOpened: 0,
+});
+const queryIn = (content: string): string | null => {
+  try {
+    const q = (JSON.parse(content) as { query?: unknown }).query;
+    return typeof q === 'string' && q.trim() ? q.trim() : null;
+  } catch {
+    return null;
+  }
+};
 
 export function logLookup(log: LookupLog, name: string, outcome: string, content: string): void {
+  if (outcome === 'ambiguous' || outcome === 'no_match') {
+    log.noMatch++;
+    const q = outcome === 'no_match' ? queryIn(content) : null;
+    if (q) log.noMatchQueries.push(q);
+    return;
+  }
   if (outcome === 'not_found' || outcome === 'unknown_tool') {
     if (!log.missed.has(name)) log.missed.set(name, false);
     return;
@@ -173,8 +208,33 @@ export function logLookup(log: LookupLog, name: string, outcome: string, content
   if (name === 'get_record') log.recordsOpened++;
   if (name === 'search_records') {
     log.searches++;
-    if (/"matches":0\b/.test(content)) log.emptySearches++;
+    if (/"matches":0\b/.test(content)) {
+      log.emptySearches++;
+      if (/"hidden":true/.test(content)) log.hiddenSearches++;
+      else {
+        log.noMatch++;
+        const q = queryIn(content);
+        if (q) log.noMatchQueries.push(q);
+      }
+    }
   }
+}
+
+/**
+ * A record name that matched nothing the user can see, or several records, is always said plainly: "I couldn't find
+ * "X". Did you mean A or B?" / "Which one do you mean: A or B?" (the options are also buttons on the screen).
+ */
+export function noMatchSentence(input: {
+  answer: string;
+  log: LookupLog;
+  choices: { kind: 'ambiguous' | 'not_found'; query: string; options: { name: string }[] } | null;
+}): string | null {
+  const names = (input.choices?.options ?? []).map((o) => o.name);
+  const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names.at(-1)}` : (names[0] ?? '');
+  if (input.choices?.kind === 'ambiguous') return input.answer.includes('?') ? null : `Which one do you mean: ${list}?`;
+  if (!input.log.noMatchQueries.length || input.log.recordsOpened > 0 || ALREADY_SAID.test(input.answer)) return null;
+  const q = input.log.noMatchQueries[0] as string;
+  return names.length ? `I couldn't find "${q}". Did you mean ${list}?` : `I couldn't find "${q}" in the records you can see. Check the name and try again.`;
 }
 
 /** True when the answer must say "I can't see that record." and does not say it already. */
@@ -253,7 +313,8 @@ export function missIsReal(log: LookupLog, question: string): boolean {
  * nothing else in the turn answered: a search the model ran on its own before a list that did answer is not a miss.
  */
 export function emptySearchIsAMiss(log: LookupLog, question: string): boolean {
-  const allEmpty = log.searches > 0 && log.emptySearches === log.searches && log.recordsOpened === 0;
+  // Only permission makes a name search "can't see": a name that matches nothing gets "couldn't find … did you mean".
+  const allEmpty = log.searches > 0 && log.emptySearches === log.searches && log.recordsOpened === 0 && log.hiddenSearches > 0;
   return allEmpty && (NAMES_RECORD.test(question) || log.successes <= log.searches);
 }
 /** The first honesty problem in a draft answer, or null. */
@@ -272,7 +333,7 @@ export function honestyIssue(input: { answer: string; question: string; offeredT
   const unrecoveredMiss = missIsReal(log, input.question);
   const emptySearch = emptySearchIsAMiss(log, input.question);
   const restricted = RESTRICTED_TOPICS.some((t) => !input.offeredTools.includes(t.tool) && t.re.test(input.question));
-  if (ALREADY_SAID.test(answer) && !unrecoveredMiss && !emptySearch && !restricted)
+  if (ALREADY_SAID.test(answer) && !unrecoveredMiss && !emptySearch && !restricted && !log.noMatch)
     return {
       kind: 'cant_see_unjustified',
       note: 'Nothing was not found or out of your scope in this turn, so do not say you cannot see a record. Answer from the tool results, or say that you could not check.',

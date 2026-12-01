@@ -268,8 +268,9 @@ export const planStep: MockPlanner = (req, mode) => {
           { name: 'my_lead_inbox', input: {} },
         ],
       };
-    // Proposals first: "which proposals were accepted" is about proposals, not lead assignments.
-    if (/proposal/.test(q) && !open && has('list_proposals')) {
+    // Proposals first: "which proposals were accepted" is about proposals, not lead assignments (but "get the deal over
+    // to the proposal stage" is a stage move, handled below).
+    if (/proposal/.test(q) && !/\b(?:get|bring|take)\b.*\b(?:to|into)\b/.test(q) && !open && has('list_proposals')) {
       const status = /\b(accepted|declined|signed|viewed|sent|draft|expired)\b/.exec(q)?.[1];
       return call('list_proposals', status && !/not viewed|but not/.test(q) ? { status } : {});
     }
@@ -302,6 +303,22 @@ export const planStep: MockPlanner = (req, mode) => {
       return call('pipeline_report', { parts: ['by_owner', 'rep_performance', 'attention'] });
     if (/pipeline|forecast|weighted/.test(q) && has('pipeline_report')) return call('pipeline_report', { parts: ['totals', 'by_stage', 'won_lost'] });
     if (/win rate|key figures|kpi|how are we doing|won revenue/.test(q) && has('kpis')) return call('kpis');
+    // Like a capable model, the simulator passes record names straight to a write tool (the server resolves them).
+    const moveTo =
+      /\b(?:get|bring|take)\s+(?:the\s+)?(.+?)\s+(?:over\s+|along\s+)?(?:to|into)\s+(?:the\s+)?(qualification|discovery|proposal(?: sent)?|negotiation)\b/i.exec(
+        question,
+      );
+    if (moveTo && has('move_deal_stage'))
+      return call('move_deal_stage', { deal: (moveTo[1] as string).replace(/\s+(?:deal|opportunity)$/i, ''), stage: moveTo[2] as string });
+    const remind =
+      /\b(?:reminder|remind me)\b.*?\bto\s+(ring|call|phone|email|meet)\s+((?:[A-Z][\w'-]*\s?){1,4}?)(?:\s+on\s+(\w+day)|\s+(tomorrow|today))?[?.!]*$/.exec(
+        question,
+      );
+    if (remind && has('create_task')) {
+      const verb = remind[1] as string;
+      const name = (remind[2] as string).trim();
+      return call('create_task', { related: name, title: `${verb[0]?.toUpperCase()}${verb.slice(1)} ${name}`, due: remind[3] ?? remind[4] ?? 'tomorrow' });
+    }
     if (/stalled/.test(q) && has('list_deals')) return call('list_deals', { flag: 'stalled' });
     if (/past (its |their )?close|overdue deal/.test(q) && has('list_deals')) return call('list_deals', { flag: 'past_close_date' });
     if (/proposal/.test(q) && !open && has('list_proposals')) return call('list_proposals');
@@ -375,6 +392,10 @@ export const planStep: MockPlanner = (req, mode) => {
     const a = firstRef(seen, 'A');
     if (a) return call('accept_assignment', { assignment: a });
   }
+  if (wants(/(?:draft|create|prepare|write|make|build) (?:a |an |the )?(?:new )?proposal/) && has('draft_proposal') && !called('draft_proposal') && deal)
+    return call('draft_proposal', { deal });
+  // An e-mail is saved as a draft on the record (draft_message); a plain "draft a follow-up" stays a pending suggestion.
+  if (wants(/e-?mail/) && has('draft_message') && !called('draft_message') && (deal ?? record)) return call('draft_message', { record: deal ?? record });
   if (wants(/draft (a )?follow-?up/) && has('draft_follow_up') && !called('draft_follow_up') && deal) return call('draft_follow_up', { deal });
 
   // ── the answer: facts copied from the tool results ──

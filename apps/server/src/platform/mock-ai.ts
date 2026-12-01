@@ -417,6 +417,7 @@ export class MockAiProvider implements AiProvider {
     this.converseScript.length = 0;
     this.converseCalls.length = 0;
     this.scopeCalls.length = 0;
+    this.emailCalls.length = 0;
     this.mode = 'planner';
     this.delayMs = 0;
     this.planner = planStep;
@@ -441,6 +442,44 @@ export class MockAiProvider implements AiProvider {
       model: 'mock-deterministic-1',
       inputTokens: Math.ceil((req.system.length + text.length) / 4),
       outputTokens: 1,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      providerRequestId: `mock_${req.requestId.slice(0, 8)}`,
+    };
+  }
+
+  /** Every e-mail-draft request received (kept apart from converseCalls). */
+  readonly emailCalls: AiConverseRequest[] = [];
+  /** A stand-in for the e-mail writer: a short JSON draft built only from the facts it was given. */
+  private writeEmail(req: AiConverseRequest): AiConverseResult {
+    this.emailCalls.push(req);
+    const text =
+      req.messages
+        .at(-1)
+        ?.content.map((b) => (b.type === 'text' ? b.text : ''))
+        .join('') ?? '{}';
+    let f: Json = {};
+    try {
+      f = JSON.parse(text) as Json;
+    } catch {}
+    const hi = f.recipientFirstName ? `Hi ${f.recipientFirstName},` : 'Hello,';
+    const subject =
+      f.template === 'proposal_reminder' && f.proposal
+        ? `Our proposal: ${f.proposal.title}`
+        : f.template === 'intro'
+          ? `Introduction from ${f.organizationName}`
+          : `Following up: ${f.topic}`;
+    const middle =
+      f.template === 'proposal_reminder' && f.proposal
+        ? `Have you had a chance to review our proposal "${f.proposal.title}"? I would be glad to walk you through it.`
+        : `I wanted to follow up on ${f.topic}. Is there anything you need from us to move forward?`;
+    const body = [hi, middle, f.instructions ?? '', `Best regards,\n${f.senderName}\n${f.organizationName}`].filter(Boolean).join('\n\n');
+    return {
+      content: [{ type: 'text', text: JSON.stringify({ subject, body }) }],
+      stopReason: 'end',
+      model: 'mock-deterministic-1',
+      inputTokens: Math.ceil((req.system.length + text.length) / 4),
+      outputTokens: Math.ceil(body.length / 4),
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
       providerRequestId: `mock_${req.requestId.slice(0, 8)}`,
@@ -487,6 +526,7 @@ export class MockAiProvider implements AiProvider {
   async converse(req: AiConverseRequest): Promise<AiConverseResult> {
     // The scope classifier (copilot/scope.ts) is answered apart: it never uses up a scripted step.
     if (req.system.startsWith('SCOPE CLASSIFIER')) return this.classifyScope(req);
+    if (req.system.startsWith('EMAIL DRAFT WRITER')) return this.writeEmail(req);
     this.converseCalls.push(req);
     if (this.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, this.delayMs));
     const scripted = this.converseScript.shift();

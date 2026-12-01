@@ -15,6 +15,7 @@ import * as ai from '../modules/ai.ts';
 import * as crm from '../modules/crm.ts';
 import * as esign from '../modules/esign.ts';
 import * as identity from '../modules/identity.ts';
+import * as drafts from '../modules/message-drafts.ts';
 import * as proposals from '../modules/proposals.ts';
 import * as reporting from '../modules/reporting.ts';
 import * as sharing from '../modules/sharing.ts';
@@ -227,6 +228,16 @@ export function createApp(ctx: AppContext, auth: identity.Auth): Hono<Env> {
   api.post('/tasks', async (c) => c.json(await crm.createTask(ctx, A(c), await body(c, C.taskInput)), 201));
   api.post('/tasks/:id/complete', async (c) => c.json(await crm.completeTask(ctx, A(c), id(c))));
   api.post('/notes', async (c) => c.json(await crm.createNote(ctx, A(c), await body(c, C.noteInput)), 201));
+  // E-mail drafts on a record: saved, edited, copied or opened in the user's own mail program — never sent by the CRM.
+  api.get('/message-drafts', async (c) => {
+    const relatedType = parse(C.noteInput.shape.relatedType, c.req.query('relatedType'));
+    const relatedId = c.req.query('relatedId') ?? '';
+    if (!UUID.test(relatedId)) return c.json([]);
+    return c.json(await drafts.listDrafts(ctx, A(c), { relatedType, relatedId }));
+  });
+  api.post('/message-drafts', async (c) => c.json(await drafts.createDraft(ctx, A(c), { ...(await body(c, C.messageDraftInput)), source: 'user' }), 201));
+  api.patch('/message-drafts/:id', async (c) => c.json(await drafts.updateDraft(ctx, A(c), id(c), await body(c, C.messageDraftPatch))));
+  api.post('/message-drafts/:id/discard', async (c) => c.json(await drafts.discardDraft(ctx, A(c), id(c))));
   api.post('/activities', async (c) => c.json(await crm.logActivity(ctx, A(c), await body(c, C.activityInput)), 201));
   // Managed leads (BR-LED). /leads/inbox is registered before /leads/:id so it is not captured as an id.
   api.get('/leads', async (c) => {

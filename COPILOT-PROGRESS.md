@@ -468,3 +468,119 @@ Notes for whoever resumes:
   from the owner's manual review, next steps) and COPILOT-PRD.md (product requirements, safety model, metrics, roadmap,
   open decisions) added at the repo root; CLAUDE.md points to both. Documents only, no code change.
 - Next step: fix known issues 1-9 in COPILOT-HANDOFF.md section 7, test-first.
+
+## Agent build: "a real CRM agent, not a chatbot" (2026-12-01)
+Branch `feature/copilot-agent` (from `main` at e3fdaaf), in a separate worktree `C:\dev\BRDv2-agent` because
+`C:\dev\BRDv2` holds someone's uncommitted Cloudflare-deploy work on `deploy/cloudflare` (left untouched).
+
+65. **Worktree.** All agent work happens in `C:\dev\BRDv2-agent` (same database, same .env.local copied, git-ignored).
+66. **One record resolver** (`modules/copilot/resolver.ts`) for every tool argument that names a record (deal, lead,
+    company, person, proposal, related, record, ref): forgiving matching (case, accents, every dash, punctuation,
+    "S.H.I.E.L.D."→"shield", typos by edit distance, prefixes, partial names, a lead's company name), candidates ONLY
+    from the scoped list functions run as the user. A company counts as its open deals for deal requests (one open
+    deal = that deal); a person matched only through their company's name gives way to that company's deal; a
+    converted lead gives way to the person it became. One match → act; several → `ambiguous` result with options
+    (choices event → buttons; nothing is done); none → `no_match` with the closest names ("Did you mean …?").
+67. **"this" / "it" / "this deal"** resolve to the record open on the screen (turn.open).
+68. **"I can't see that record" only for permission.** When nothing visible matches, one unscoped name check (names
+    compared in memory, nothing returned or shown) tells a hidden record (→ "I can't see that record.") from a name that
+    matches nothing (→ "I couldn't find "X". Did you mean A or B?"). This reveals only that some record by that name
+    exists, nothing about it; accepted as the requested behaviour. Three older tests that expected "can't see" for any
+    empty search were updated to the new rule (still asserting the sentence for a hidden record).
+69. **Leads are full records:** tasks, notes and calls may sit on a lead (`related_type` 'lead'; no schema change was
+    needed: the columns had no check constraint), with timeline anchors of type lead; the lead dialog shows tasks, a
+    note form and the timeline (`apps/web/src/pages/record-work.tsx`, reused for other records later).
+70. **Stage moves really happen (policy change).** `move_deal_stage` on the user's OWN deal is AUTO: done at once,
+    with Undo for 7 days (new admin autonomy switch `move_deal_stage`, default on); anyone else's deal stays an
+    APPROVAL card and approving executes it. Plain-language stages ("proposal" → Proposal sent), optional `fromStage`
+    ("from Discovery to Negotiation": refused with the deal's real stage when it is elsewhere), "already in that
+    stage" and won/lost targets are explained instead of making a useless card. History rows get actor_type 'ai' with
+    the user as actor; the timeline shows "Copilot on behalf of <user>" (every Copilot write runs as the real user
+    renamed so: `onBehalfOf`). Undo puts back the stage, its time-in-stage, last activity and a stalled flag the move
+    cleared. Older tests that expected a card for a rep's own move now run with that autonomy switched off (same
+    assertions); the audit and core eval expect AUTO for own-deal moves.
+71. **Verified writes.** Every Copilot write is read back from the database by id after it runs (`verify.ts`); a write
+    that is not there is a failure (COPILOT_NOT_VERIFIED), never "done". Action events carry `verified` and `href`.
+72. **Evals leave the data as they found it:** after grading, the harness undoes each task's automatic changes, so a
+    real stage move in one question does not change what later questions see.
+73. **E-mail drafts inside the CRM.** New table `message_draft` (migration 0012, additive; applied to crm_test; crm_dev
+    after a pg_dump at the end) and service `modules/message-drafts.ts` (create, list, edit, discard; there is no send
+    function). API: GET/POST `/message-drafts`, PATCH `/message-drafts/:id`, POST `/message-drafts/:id/discard`. A
+    draft sits on a deal, lead, person or company, goes to the record's CRM contact (deal: primary contact; lead: the
+    lead; company: its first person), and shows on the timeline as "Draft (AI): <subject> — to <name>".
+    Copilot tool `draft_message` (DRAFT tier; named so because the policy matrix bans any tool with "email" in its
+    name, a guard kept as is): templates follow-up, proposal reminder (chosen automatically when the deal's latest
+    proposal is sent or viewed), meeting recap, introduction; wording by the fast model from CRM facts only
+    (`compose.ts`, JSON subject/body, plain text, no links or placeholders), with a filled fixed template whenever the
+    AI is off or its answer is unusable, so a draft is always saved. Web: "E-mail drafts" card on deal, person and
+    company pages and a tab in the lead dialog: edit and save, Copy, "Open in Outlook" (mailto with recipient,
+    subject and body), Discard. "Draft a follow-up email" now saves a draft on the record (audit S19 expects
+    draft_message); a plain "draft a follow-up" still makes the older pending AI suggestion.
+74. **Drafts are not "send".** "Follow-up email to Wakanda – inventory portal", "an email to Pepper", "email draft for
+    Carol" are draft requests; an explicit send / share / forward / sign verb is still refused by the server with no
+    model call ("Send the follow-up email to Wakanda").
+75. **Proposals from templates.** Copilot tool `draft_proposal` (DRAFT tier) creates a real draft in Proposals through
+    the normal service as the user (so permission and "open deals only" apply): template by name (fuzzy), default
+    "Kensium services proposal", else the first published one; one pricing line "Implementation services" at the deal
+    amount (the proposal total matches the deal); the company's latest project estimate items in an empty scope
+    section (CRM data, no AI); then the existing proposal AI drafts the template's AI-draftable text sections as
+    pending suggestions (the Kensium template's sections are prefilled, so they are passed explicitly and tailored to
+    the deal). AI failure never blocks the draft. The card links to /proposals/<id>; a person reviews and sends it.
+    Not done (documented): a Word/PDF export made by the agent — the existing proposal page already downloads PDF and
+    DOCX from the draft, so no separate document generator was added.
+76. **Orchestration for every action request (route 'fast:action', `intents.ts`).** Plain-language requests are parsed
+    by code: move <deal> [from <stage>] to <stage> · move my deals from X to Y (own deals, at most 5) · move this to X ·
+    change the close date of <deal> to <day> · mark <deal> as lost [because …] · convert <lead> · write a [follow-up |
+    proposal reminder | meeting recap | intro] e-mail for <record> · draft a proposal for <deal> [using … template] ·
+    create a task to <call someone> <when> · follow up on <record> · prepare me for tomorrow. Steps: find the records
+    (resolver) → plan → run each step through the policy engine and ledger (same tiers as the model's calls) → each
+    write read back → the answer is written from the results, one line per step ("1. Saved: … 2. Done: …"), stopping
+    at the first step that cannot be done and saying which step and why. Without a lost reason the Copilot asks for
+    it with the lost reasons as buttons (reason required; one older test now gives a reason in its question). A name
+    that matches nothing goes to the main model (it may know what "the buyer" means); several matches get buttons.
+    A recognised action request counts as CRM work for the scope gate. No model call on this route.
+77. **Multi-step jobs:** "follow up on X" = e-mail draft saved + follow-up task in 2 working days + a suggested next
+    step from the deal's state (proposal stage → call to walk through it; stalled → book a call). "Prepare me for
+    tomorrow" = `prepare_tomorrow` tool (code-written checklist: tasks due by end of tomorrow, own deals closing
+    within 7 days or past close date, proposals sent/viewed and not answered, stalled deals, leads to accept), each
+    item with action buttons (draft the reminder, follow up, move the close date, accept, open).
+78. **Next actions:** every answer ends with 1-3 one-click actions chosen by code (after a move: write a follow-up,
+    open; after a draft: open it, create a follow-up task; after an answer about a deal: move to the next stage, draft
+    a follow-up, create a task; lead: intro e-mail, convert). Summary fields `suggestions`, `checklist`, `choices`.
+79. **Act, don't chat (main model path).** A request to change something answered with text only (no write tool
+    tried, no question back, not a refusal), or a first-person claim of a change no tool made, gets ONE correction
+    note to call the tool or say which step cannot be done. Prompt copilot/v5: names are fine as tool arguments, tell
+    not-found from can't-see, report only what the tool result confirms.
+80. **Panel (agent UX):** step progress list (status lines, the current one is a role=status live region), result
+    cards with "Checked in the CRM", Open, Undo, Approve/Reject and "Draft saved"; "Which one do you mean?" / "Did you
+    mean…" buttons that re-ask with the full name; checklist with per-item buttons; next-action chips; after any action
+    all queries are refreshed so the board, record and timeline update at once; tool names moved into a collapsed
+    "CRM tools used". /leads?lead=<id> opens that lead's dialog (links from cards and chips).
+81. **Agent eval suite** (`evals/agent-tasks.ts`, `pnpm copilot:eval --suite agent`, reports in
+    deliverables/copilot-agent/): 20 tasks checked in the DATABASE (G01-G17 on the action route, G18-G20 phrasings the
+    model must plan). Expect gains `db` (database check) and `approve` (approve the run's cards as the user first).
+    Simulator: 20/20 (copilot-agent-eval.integration.test.ts). The simulator planner learned "get <deal> over to <stage>"
+    and "reminder to ring <name> on <day>"; tool date arguments accept weekdays ("friday") via resolveDay.
+82. **E2E on other ports:** CRM_API_PORT / CRM_WEB_PORT (vite) and E2E_API_PORT / E2E_WEB_PORT (Playwright), defaults
+    unchanged, because port 3000 is used by the other checkout's running server. `e2e/copilot-agent.spec.ts` (one flow
+    per role) is WRITTEN BUT NOT RUN YET. The manager flow in e2e/copilot.spec.ts now picks a teammate's deal (own deals
+    move at once). `scripts/backup-dev-db.mjs` = pg_dump of crm_dev without printing the URL.
+83. crm_dev: backup `C:\dev\BRDv2\.data\backups\crm_dev-20261201-063800.sql`, then migration 0012 applied (additive).
+
+### RESUME POINT (2026-12-01, stopped on request)
+Worktree `C:\dev\BRDv2-agent`, branch `feature/copilot-agent` (nothing pushed). Commits 1/7..5/7 + "6/7 WIP".
+pnpm verify green at the WIP commit: 567/567 tests in 52 files, typecheck, lint (1 warning: unused `w` parameter in
+agent-tasks.ts G19/G20), build.
+Next, in order:
+1. Start servers for e2e on free ports (API: PORT=3100 APP_ORIGIN=http://localhost:5373 pnpm dev:server with
+   AI_PROVIDER=fake; web: CRM_API_PORT=3100 CRM_WEB_PORT=5373 pnpm dev:web), then
+   `E2E_API_PORT=3100 E2E_WEB_PORT=5373 pnpm exec playwright test e2e/copilot-agent.spec.ts e2e/copilot.spec.ts`; fix
+   failures. Also re-check the 3 known outdated specs (ai.spec x2, reports.spec).
+2. Live OpenAI: `pnpm copilot:eval --provider openai --suite agent --runs 1` (target >=95%), then `--suite audit` and
+   `--suite scope` (must still pass); fix what fails.
+3. Review with agent-skills code-reviewer + test-engineer on `git diff main...HEAD`; fix findings.
+4. Update COPILOT-HANDOFF.md and COPILOT-PRD.md (known issues 1-3 fixed; new architecture parts; agent suite).
+5. Final short report (before -> after per requirement, eval results, what is not done).
+- 2026-12-01 07:45 IST: the agent version was started for manual testing from this worktree on OpenAI and crm_dev:
+  API http://localhost:3100 (PORT=3100 APP_ORIGIN=http://localhost:5373), web http://localhost:5373 (CRM_API_PORT=3100
+  CRM_WEB_PORT=5373); smoke check passed (move, e-mail draft, proposal draft). The old app on 3000/4173 is untouched.

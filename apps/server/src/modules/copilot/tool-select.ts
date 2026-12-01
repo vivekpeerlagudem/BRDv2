@@ -12,7 +12,7 @@ import type { PlaybookName } from './playbooks.ts';
 import { PLAYBOOKS } from './playbooks.ts';
 import type { RefType, ToolDef } from './tools.ts';
 
-type Group = 'deals' | 'dealChanges' | 'leads' | 'tasks' | 'notes' | 'reports' | 'proposals' | 'brief' | 'team';
+type Group = 'deals' | 'dealChanges' | 'leads' | 'tasks' | 'notes' | 'reports' | 'proposals' | 'brief' | 'team' | 'email';
 
 /** Always offered: find and open records. */
 const CORE = ['search_records', 'get_record', 'get_timeline'];
@@ -55,8 +55,9 @@ const GROUP_TOOLS: Record<Group, string[]> = {
   tasks: ['list_tasks', 'create_task'],
   notes: ['add_ai_note', 'log_activity'],
   reports: ['pipeline_report', 'kpis'],
-  proposals: ['list_proposals', 'draft_follow_up'],
+  proposals: ['list_proposals', 'draft_follow_up', 'draft_proposal'],
   brief: ['sales_brief_latest', 'weekly_report_status'],
+  email: ['draft_message', 'search_records'],
   team: ['team_performance', 'assignment_stats', 'list_users', 'pipeline_report', 'my_lead_inbox'],
 };
 const KEYWORDS: [Group, RegExp][] = [
@@ -70,14 +71,15 @@ const KEYWORDS: [Group, RegExp][] = [
     /pipeline|forecast|revenue|win rate|figures|kpi|total|how much|report|quarter|(this|last) (week|month)|how (did|are|is) (we|it|my team|the team)|by (rep|owner|person|stage)|performance|lost reasons?/i,
   ],
   ['proposals', /proposals?|quote|sent but|viewed|send\b|e-?mail/i],
+  ['email', /e-?mails?|\bmail\b|write to|message (to|for)|recap|introduc|\bintro\b|reminder|follow[- ]?up (on|with)|draft (a|an|the) (note|message|reply)/i],
   ['brief', /brief|weekly report|why (did|are|is|were)|how did we do|(this|last) week|leadership/i],
   ['team', /\bteam\b|who\b|colleague|rep(s|resentative)?\b|response time|escalat|pick[- ]?up|\bsla\b|per person|each (person|rep)|help\b/i],
 ];
 const OPEN_GROUPS: Partial<Record<RefType, Group[]>> = {
-  deal: ['deals', 'dealChanges', 'tasks', 'notes', 'proposals'],
-  lead: ['leads', 'tasks', 'notes'],
-  company: ['deals', 'tasks', 'notes'],
-  contact: ['tasks', 'notes'],
+  deal: ['deals', 'dealChanges', 'tasks', 'notes', 'proposals', 'email'],
+  lead: ['leads', 'tasks', 'notes', 'email'],
+  company: ['deals', 'tasks', 'notes', 'email'],
+  contact: ['tasks', 'notes', 'email'],
   proposal: ['proposals', 'tasks'],
 };
 
