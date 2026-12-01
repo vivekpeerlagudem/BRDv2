@@ -78,6 +78,15 @@ export async function verifyWrite(ctx: AppContext, tool: string, args: Args, res
         .where(eq(workAssignment.id, str(args.assignmentId)));
       return a ? a.status === 'accepted' : true;
     }
+    case 'draft_proposal':
+      return (
+        (
+          await db
+            .select({ id: schema.proposal.id })
+            .from(schema.proposal)
+            .where(eq(schema.proposal.id, str(result.proposalId)))
+        ).length === 1
+      );
     case 'draft_message':
       return (
         (

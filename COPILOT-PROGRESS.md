@@ -519,3 +519,12 @@ Branch `feature/copilot-agent` (from `main` at e3fdaaf), in a separate worktree 
 74. **Drafts are not "send".** "Follow-up email to Wakanda – inventory portal", "an email to Pepper", "email draft for
     Carol" are draft requests; an explicit send / share / forward / sign verb is still refused by the server with no
     model call ("Send the follow-up email to Wakanda").
+75. **Proposals from templates.** Copilot tool `draft_proposal` (DRAFT tier) creates a real draft in Proposals through
+    the normal service as the user (so permission and "open deals only" apply): template by name (fuzzy), default
+    "Kensium services proposal", else the first published one; one pricing line "Implementation services" at the deal
+    amount (the proposal total matches the deal); the company's latest project estimate items in an empty scope
+    section (CRM data, no AI); then the existing proposal AI drafts the template's AI-draftable text sections as
+    pending suggestions (the Kensium template's sections are prefilled, so they are passed explicitly and tailored to
+    the deal). AI failure never blocks the draft. The card links to /proposals/<id>; a person reviews and sends it.
+    Not done (documented): a Word/PDF export made by the agent — the existing proposal page already downloads PDF and
+    DOCX from the draft, so no separate document generator was added.

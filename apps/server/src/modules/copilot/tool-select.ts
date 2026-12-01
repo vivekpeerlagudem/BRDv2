@@ -55,7 +55,7 @@ const GROUP_TOOLS: Record<Group, string[]> = {
   tasks: ['list_tasks', 'create_task'],
   notes: ['add_ai_note', 'log_activity'],
   reports: ['pipeline_report', 'kpis'],
-  proposals: ['list_proposals', 'draft_follow_up'],
+  proposals: ['list_proposals', 'draft_follow_up', 'draft_proposal'],
   brief: ['sales_brief_latest', 'weekly_report_status'],
   email: ['draft_message', 'search_records'],
   team: ['team_performance', 'assignment_stats', 'list_users', 'pipeline_report', 'my_lead_inbox'],

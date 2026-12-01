@@ -241,6 +241,39 @@ describe.skipIf(!hasTestDb())('Copilot agent (PostgreSQL integration)', () => {
     });
   });
 
+  describe('proposals from templates inside the CRM', () => {
+    it('"draft a proposal for sanctum clinics" creates a real draft from the Kensium template: pricing, AI section suggestions, not sent', async () => {
+      const sanctum = (await kit.ctx.db.select().from(schema.deal).where(eq(schema.deal.ownerId, w.users.spidey))).find((d) => d.name.startsWith('Sanctum'))!;
+      const before = await kit.ctx.db.select({ id: schema.proposal.id }).from(schema.proposal).where(eq(schema.proposal.dealId, sanctum.id));
+      kit.ai.enqueueConverse({ toolCalls: [{ name: 'draft_proposal', input: { deal: 'sanctum clinics' } }] }, { text: 'The draft is ready.' });
+      const r = await ask('spidey', 'draft a proposal for sanctum clinics');
+      expect(r.actions[0]).toMatchObject({ tool: 'draft_proposal', tier: 'draft', status: 'executed', verified: true });
+      const after = await kit.ctx.db.select().from(schema.proposal).where(eq(schema.proposal.dealId, sanctum.id));
+      expect(after).toHaveLength(before.length + 1);
+      const created = after.find((p) => !before.some((b) => b.id === p.id))!;
+      expect(r.actions[0]!.href).toBe(`/proposals/${created.id}`);
+      expect(created.status).toBe('draft');
+      expect(created.title).toMatch(/^Kensium services proposal/);
+      const { getProposal } = await import('./modules/proposals.ts');
+      const full = await getProposal(kit.ctx, await actorOf('spidey'), created.id);
+      const pricing = full.currentVersion.pricing as { lines: { unitPrice: string }[] };
+      expect(pricing.lines.map((l) => Number(l.unitPrice))).toEqual([Number(sanctum.amount)]);
+      expect(full.pendingAi.length).toBeGreaterThan(0);
+      const timeline = await crm.getTimeline(kit.ctx, await actorOf('spidey'), { relatedType: 'deal', relatedId: sanctum.id }, { limit: 10 });
+      expect(timeline.find((e) => e.eventType === 'proposal_created')).toMatchObject({ actorName: 'Copilot on behalf of Spider-Man' });
+    });
+
+    it('a closed deal or an unknown template is explained, nothing is created', async () => {
+      const count = async () => (await kit.ctx.db.select({ id: schema.proposal.id }).from(schema.proposal)).length;
+      const n = await count();
+      kit.ai.enqueueConverse({ toolCalls: [{ name: 'draft_proposal', input: { deal: 'pym', template: 'Zebra template' } }] }, { text: 'No such template.' });
+      const r = await ask('spidey', 'draft a proposal for pym using the zebra template');
+      expect(r.actions).toHaveLength(0);
+      expect(JSON.stringify(kit.ai.converseCalls.at(-1)?.messages)).toMatch(/TEMPLATE_NOT_FOUND|No published template/);
+      expect(await count()).toBe(n);
+    });
+  });
+
   describe('leads are full records', () => {
     it('a task and a note go on the lead itself and show on its timeline', async () => {
       const [carol] = await kit.ctx.db.select().from(schema.lead).where(eq(schema.lead.name, 'Carol Danvers'));
