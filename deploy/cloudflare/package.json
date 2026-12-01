@@ -1,0 +1,17 @@
+{
+  "name": "crm-cloudflare",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker + Container that hosts the Sales CRM (web app as static assets, API in a container). See DEPLOY-CLOUDFLARE.md.",
+  "scripts": {
+    "build:web": "pnpm -C ../.. --filter @crm/web build",
+    "typecheck": "tsc --noEmit",
+    "deploy": "pnpm run build:web && wrangler deploy",
+    "tail": "wrangler tail"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261129.1",
+    "typescript": "7.0.2",
+    "wrangler": "4.169.1"
+  }
+}

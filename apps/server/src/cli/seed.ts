@@ -5,6 +5,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
 import { buildContext } from '../composition.ts';
@@ -26,7 +27,9 @@ if (existing) {
 let password = process.env.SEED_PASSWORD;
 if (!password) {
   password = `Demo-${randomBytes(9).toString('base64url')}-1a`;
-  appendFileSync(fileURLToPath(new URL('../../../../.env.local', import.meta.url)), `\nSEED_PASSWORD=${password}\n`);
+  // Stored next to the settings this run used: CRM_ENV_FILE (e.g. .env.cloudflare.local for a hosted database), else .env.local.
+  const root = fileURLToPath(new URL('../../../../', import.meta.url));
+  appendFileSync(process.env.CRM_ENV_FILE ? resolve(root, process.env.CRM_ENV_FILE) : `${root}.env.local`, `\nSEED_PASSWORD=${password}\n`);
 }
 const pw = password;
 const mk = (email: string, fullName: string, role: 'admin' | 'sales_manager' | 'salesperson', teamId?: string) => ({
@@ -153,5 +156,5 @@ for (const [actor, name, domain, industry, people, deals] of data) {
   }
 }
 console.log('Seed complete. Users: admin@, morgan@ (manager), riley@, jordan@ — all @northwind.example.');
-console.log('Password: SEED_PASSWORD in .env.local (not printed here).');
+console.log(`Password: SEED_PASSWORD in ${process.env.CRM_ENV_FILE ?? '.env.local'} (not printed here).`);
 await pool.end();

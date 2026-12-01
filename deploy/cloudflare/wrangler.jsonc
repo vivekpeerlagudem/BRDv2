@@ -1,0 +1,61 @@
+// Cloudflare deployment of the Sales CRM. See DEPLOY-CLOUDFLARE.md (repository root) before deploying.
+// Replace every "example.com" below with your domain (two hostnames: staff app and buyer site).
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "kensium-crm",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-30",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // The React web app (built by `pnpm run build:web`); unknown paths fall back to index.html.
+  // API paths and the buyer links run the Worker first.
+  "assets": {
+    "directory": "../../apps/web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/auth/*", "/public/*", "/healthz", "/readyz", "/p", "/f"]
+  },
+
+  // The API: the repository Dockerfile (Node 26, headless Chromium for PDFs), one instance.
+  "containers": [
+    {
+      "class_name": "CrmApi",
+      "scheduling_policy": "durable_object",
+      "images": { "base": { "dockerfile": "../../Dockerfile", "build_context": "../.." } }
+    }
+  ],
+  "durable_objects": { "bindings": [{ "name": "CRM_API", "class_name": "CrmApi" }] },
+  "exports": { "CrmApi": { "type": "durable-object", "storage": "sqlite" } },
+
+  // Keep the API container awake so background jobs and the 5-minute scheduled scans keep running.
+  "triggers": { "crons": ["*/5 * * * *"] },
+
+  "routes": [
+    { "pattern": "crm.example.com", "custom_domain": true },
+    { "pattern": "proposals.example.com", "custom_domain": true }
+  ],
+
+  // Non-secret settings, passed to the API container. Secrets: see DEPLOY-CLOUDFLARE.md (`wrangler secret put`).
+  "vars": {
+    "BUYER_HOST": "proposals.example.com",
+    "NODE_ENV": "production",
+    "APP_ORIGIN": "https://crm.example.com",
+    "BUYER_ORIGIN": "https://proposals.example.com",
+    "RUN_JOBS_IN_PROCESS": "true",
+    "MIGRATE_ON_START": "true",
+    // Demo only: e-signature simulator and logged (not sent) email.
+    "ALLOW_SIMULATED_PROVIDERS": "true",
+    "STORAGE_DRIVER": "r2",
+    "R2_ACCOUNT_ID": "REPLACE-WITH-CLOUDFLARE-ACCOUNT-ID",
+    "R2_BUCKET": "kensium-crm-files",
+    "DB_POOL_MAX": "5",
+    "AI_PROVIDER": "openai",
+    "AI_BASE_URL": "https://api.openai.com/v1",
+    "AI_MODEL_MAIN": "gpt-6-luna",
+    "AI_MODEL_FAST": "gpt-5.4-nano",
+    "AI_REASONING_EFFORT": "none",
+    "LOG_LEVEL": "info"
+  },
+
+  "observability": { "enabled": true }
+}

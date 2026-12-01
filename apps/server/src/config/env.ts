@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
@@ -147,10 +148,17 @@ export function productionProviderIssues(config: Config): string[] {
 /** Repository-root .env.local (development only; production injects real environment variables). */
 const ROOT_ENV_FILE = fileURLToPath(new URL('../../../../.env.local', import.meta.url));
 
-/** Impure: loads .env.local if present, then parses process.env. */
+/**
+ * Impure: loads .env.local if present (or the file named by CRM_ENV_FILE, e.g. a git-ignored .env.cloudflare.local
+ * used to run migrations or seeds against a hosted database from a workstation), then parses process.env. Variables
+ * already set in the environment win over the file.
+ */
 export function loadConfig(): Config {
-  if (existsSync(ROOT_ENV_FILE)) {
-    process.loadEnvFile(ROOT_ENV_FILE);
+  // A relative CRM_ENV_FILE is relative to the repository root (CLI scripts run with apps/server as working folder).
+  const file = process.env.CRM_ENV_FILE ? resolve(fileURLToPath(new URL('../../../../', import.meta.url)), process.env.CRM_ENV_FILE) : ROOT_ENV_FILE;
+  if (process.env.CRM_ENV_FILE && !existsSync(file)) throw new ConfigError([`CRM_ENV_FILE: file not found (${process.env.CRM_ENV_FILE})`]);
+  if (existsSync(file)) {
+    process.loadEnvFile(file);
   }
   return parseConfig(process.env);
 }

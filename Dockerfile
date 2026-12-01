@@ -34,4 +34,6 @@ RUN mkdir -p /data/storage
 ENV NODE_ENV=production
 
 EXPOSE 3000
-CMD ["pnpm", "--filter", "@crm/server", "serve"]
+# MIGRATE_ON_START=true (Cloudflare Containers, which have no pre-deploy step) runs the migrations before the API
+# starts; Render leaves it unset and migrates in its preDeployCommand.
+CMD ["sh", "-c", "if [ \"$MIGRATE_ON_START\" = \"true\" ]; then pnpm --filter @crm/server db:migrate || exit 1; fi; exec pnpm --filter @crm/server serve"]
