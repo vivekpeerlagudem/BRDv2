@@ -40,7 +40,11 @@ import { loadCopilotSettings, modelFor } from './settings.ts';
 import { cleanAnswer, formatMoney, newNonce, stripMarkdown, ungroundedNumbers } from './text.ts';
 import './summary-tools.ts'; // registers lead_summary, call_list, deal_risks
 import './my-day-tool.ts'; // registers my_day
+import './prep-tool.ts'; // registers prepare_tomorrow
 import { planFastPath } from './fast-paths.ts';
+import { parseIntent, planIntent, reportSteps, type StepOutcome } from './intents.ts';
+import { type NextAction, nextActions } from './next-actions.ts';
+import type { ChecklistItem } from './prep-tool.ts';
 import { greetingReply, OUT_OF_SCOPE_REPLY, parseScopeLabel, SCOPE_CLASSIFIER_SYSTEM, scopeByRules } from './scope.ts';
 import { pickPlaybook, selectTools } from './tool-select.ts';
 import { AliasBook, getTool, notVisible, type RefType, type ToolDef, type ToolEnv, type TurnState, toolSpec, toolsForRole } from './tools.ts';
@@ -89,6 +93,10 @@ export interface RunSummary {
   unverified: string[];
   /** A record name matched several records or none: the options, shown as buttons. */
   choices: RecordChoices | null;
+  /** 1-3 one-click next actions (send a prompt, or open a page). */
+  suggestions: NextAction[];
+  /** Prepare me for tomorrow: the checklist items, each with its own action buttons. */
+  checklist: ChecklistItem[] | null;
 }
 export interface RunResult extends RunSummary {
   /** Everything said in this run, for the conversation store (never for logs). */
@@ -132,6 +140,12 @@ const REPLY_ONLY = "Reply with the corrected answer to the user's question only;
 /** A question that asks the Copilot to change something (then a lookup tool's own answer cannot end the turn). */
 const ASKS_FOR_ACTION =
   /\b(?:create|add|make|set up|schedule|remind|save|note|log|accept|qualify|disqualify|convert|move|change|update|push|reassign|assign|mark|draft|score)\b/i;
+/** An answer that declines ("I can't mark a deal as won"): a correct refusal, not chat instead of action. */
+const DECLINES = /can['’]?t|cannot|can not|not able|unable|not allowed|not possible|isn['’]?t possible|won['’]?t be able/i;
+/** An answer that says a change was made ("I've moved", "Task created", "I have drafted"). */
+const CLAIMS_CHANGE =
+  // First-person claims only: "Pym was moved to Discovery last week" describes history and is fine.
+  /\b(?:i(?:'ve|’ve| have)?\s+(?:now\s+|just\s+)?(?:moved|created|saved|drafted|updated|added|converted|closed|scheduled|logged|reassigned))\b|^(?:done|moved|created|saved)[.!:]/i;
 /** A reply that answers a correction note ("Understood, I'll use only the labels ...") instead of the user. */
 const ACKNOWLEDGES_NOTE = /^(?:understood|noted|got it|ok(?:ay)?|sure|thanks)\b|^i(?:'|’| wi)ll (?:use only|only use|leave out|make sure|remember)/i;
 
@@ -155,6 +169,15 @@ const STATUS_TEXT: Record<string, string> = {
   deal_risks: 'Checking deal risks…',
   team_performance: 'Comparing the team…',
   get_playbook: 'Planning the steps…',
+  move_deal_stage: 'Moving the deal…',
+  patch_deal: 'Preparing the change…',
+  close_deal_lost: 'Preparing the close-as-lost card…',
+  create_task: 'Creating the task…',
+  add_ai_note: 'Saving the note…',
+  draft_message: 'Writing the e-mail draft…',
+  draft_proposal: 'Creating the proposal draft…',
+  convert_lead: 'Preparing the conversion card…',
+  prepare_tomorrow: 'Preparing your checklist for tomorrow…',
 };
 const FEATURE: Record<AgentRunKind, CopilotFeature> = {
   chat: 'copilot_chat',
@@ -231,6 +254,9 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
   const newMessages: AiMessage[] = [];
   let openAliasName: string | null = null;
   let choices: RecordChoices | null = null;
+  let checklist: ChecklistItem[] | null = null;
+  /** Buttons that answer a question the action route asked (e.g. which lost reason). */
+  let planOptions: NextAction[] | null = null;
   /** How the run was answered: 'fast:template', 'fast:phrase' or 'main' (stored on agent_run). */
   let route: string | null = null;
   const usedAliases: string[] = [];
@@ -293,6 +319,17 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
       },
       'copilot run finished',
     );
+    // Next actions: buttons that answer the route's own question, else 1-3 chosen from what was done or discussed.
+    const shown = status === 'completed' && !route?.startsWith('scope:') && !flags.includes('refused_by_rule');
+    const suggestions: NextAction[] = planOptions
+      ? planOptions
+      : shown && !choices
+        ? await nextActions(ctx, {
+            actions,
+            sources,
+            labelOf: (type, id) => Object.values(turn.aliases.toJSON()).find((r) => r.type === type && r.id === id)?.label ?? null,
+          }).catch(() => [])
+        : [];
     const summary: RunSummary = {
       runId,
       status,
@@ -305,6 +342,8 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
       model,
       unverified,
       choices,
+      suggestions,
+      checklist,
     };
     emit({ event: 'done', data: summary });
     return {
@@ -411,7 +450,8 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
   let inScopeByRule = false;
   // ── scope gate: Kensium CRM and sales work only, decided before any tool or main-model call (scope.ts) ──
   if (input.kind === 'chat' || input.kind === 'eval') {
-    let verdict = scopeByRules(input.question, (input.history?.length ?? 0) > 0);
+    // A recognised CRM action request (intents.ts) is CRM work by definition.
+    let verdict = parseIntent(input.question) ? 'in' : scopeByRules(input.question, (input.history?.length ?? 0) > 0);
     inScopeByRule = verdict === 'in';
     if (verdict === 'unclear') verdict = await classifyScope();
     if (verdict !== 'in') {
@@ -478,6 +518,60 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
   let truncatedRetried = false;
   /** The draft answer when a correction note was sent: kept if the model answers the note instead of the user. */
   let draftBeforeNote: string | null = null;
+  let actionRetried = false;
+  /** Write tools the model tried in this run (succeeded or not). */
+  let writeAttempts = 0;
+
+  // ── an action asked for in plain language: steps decided by code, run through the policy engine and the ledger, each
+  //    change read back from the database, and the answer written from what really happened (intents.ts) ──
+  const intent =
+    (input.kind === 'chat' || input.kind === 'eval') && !input.tools && ctx.config.COPILOT_FAST_PATHS !== 'false' && !((ctx.ai.scriptedSteps?.() ?? 0) > 0)
+      ? parseIntent(input.question)
+      : null;
+  const plan = intent ? await planIntent(env, intent).catch(() => null) : null;
+  if (plan && (plan.steps.length || plan.answer)) {
+    route = 'fast:action';
+    const outcomes: StepOutcome[] = [];
+    for (const [i, step] of plan.steps.entries()) {
+      emit({ event: 'status', data: { text: step.status } });
+      emit({ event: 'tool', data: { name: step.call.name, status: 'started' } });
+      toolsUsed.push(step.call.name);
+      const done = await executeTool(env, { id: `act_${i}`, name: step.call.name, input: step.call.input });
+      logLookup(lookups, step.call.name, done.outcome, done.content);
+      if (done.outcome === 'ok') usedAliases.push(...aliasesInArgs(done.input ?? step.call.input, turn.aliases));
+      emit({ event: 'tool', data: { name: step.call.name, status: 'done', ok: !done.isError } });
+      if (done.action) {
+        actions.push(done.action);
+        emit({ event: 'action', data: done.action });
+      }
+      if (done.choices) {
+        choices = done.choices;
+        emit({ event: 'choices', data: done.choices });
+      }
+      let written: string | null = null;
+      if (!done.isError) {
+        toolResults.push(done.content);
+        toolOutputs.push({ name: step.call.name, content: done.content });
+        const def = getTool(step.call.name);
+        try {
+          const data = JSON.parse(done.content) as Record<string, unknown>;
+          written = def?.tier === 'read' && def.answer ? def.answer(data) : null;
+          if (Array.isArray(data.items)) checklist = data.items as ChecklistItem[];
+        } catch {
+          written = null;
+        }
+      }
+      outcomes.push({ step, content: done.content, outcome: done.outcome, answer: written ? formatMoney(written, settings.currency) : null });
+      if (done.isError) break;
+    }
+    answer = plan.steps.length ? reportSteps(outcomes, plan) : (plan.answer ?? '');
+    if (plan.options?.length) planOptions = plan.options;
+    if (plan.steps.length) emit({ event: 'status', data: { text: 'Done' } });
+    firstTokenMs = Math.round(performance.now() - started);
+    emit({ event: 'delta', data: { text: answer } });
+    newMessages.push({ role: 'assistant', content: [{ type: 'text', text: answer }] });
+    return finish();
+  }
 
   while (true) {
     if (steps >= CAPS.maxSteps || performance.now() > deadline || totals.inputTokens > CAPS.maxInputTokens || (cost ?? 0) > CAPS.maxCostMicroUsd) {
@@ -624,6 +718,7 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
       if (streamed) emit({ event: 'reset', data: {} });
       for (const c of calls) {
         toolsUsed.push(c.name);
+        if (getTool(c.name)?.tier !== 'read') writeAttempts++;
         emit({ event: 'status', data: { text: STATUS_TEXT[c.name] ?? 'Working…' } });
         emit({ event: 'tool', data: { name: c.name, status: 'started' } });
       }
@@ -766,6 +861,31 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
           {
             type: 'text',
             text: `This question is part of the user's sales work (checked by the server), so it is in scope: answer it fully now, without the scope sentence. ${REPLY_ONLY}`,
+          },
+        ],
+      };
+      messages.push(note);
+      newMessages.push(note);
+      continue;
+    }
+    // Act, don't chat: a request to change something that got only text (no tool tried, no question back), or an answer
+    // that claims a change no tool made, gets ONE note to do it with the tools or say exactly which step cannot be done.
+    const claimsChange = CLAIMS_CHANGE.test(cleaned.text);
+    if (
+      !actionRetried &&
+      steps < CAPS.maxSteps &&
+      writeAttempts === 0 &&
+      !choices &&
+      ((ASKS_FOR_ACTION.test(input.question) && !cleaned.text.includes('?') && !DECLINES.test(cleaned.text.slice(0, 200))) || claimsChange)
+    ) {
+      actionRetried = true;
+      emit({ event: 'reset', data: {} });
+      const note: AiMessage = {
+        role: 'user',
+        content: [
+          {
+            type: 'text',
+            text: `${claimsChange ? 'Your answer says something was changed, but no tool made that change in this turn. ' : ''}The user asked you to DO this in the CRM, not to describe it. Call the right tool now (records can be named in plain words, e.g. "pym" or "this"). If it cannot be done, say exactly which step cannot be done and why. ${REPLY_ONLY}`,
           },
         ],
       };

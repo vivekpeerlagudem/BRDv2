@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useRouterState } from '@tanstack/react-router';
 import { MoreHorizontal } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { ApiError, dateTime, del, get, patch, post } from '../lib/api.ts';
@@ -78,6 +78,21 @@ export function LeadsPage() {
   const [status, setStatus] = useState<LeadStatus | ''>('');
   const [q, setQ] = useState('');
   const [dialog, setDialog] = useState<DialogState>(null);
+  // /leads?lead=<id> (a Copilot result card or source chip) opens that lead's details.
+  const searchStr = useRouterState({ select: (st) => st.location.searchStr ?? '' });
+  useEffect(() => {
+    const id = new URLSearchParams(searchStr).get('lead');
+    if (!id) return;
+    let live = true;
+    get<LeadRow>(`/leads/${id}`)
+      .then((lead) => {
+        if (live) setDialog({ kind: 'details', lead });
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [searchStr]);
 
   // One list for the counts and the tabs; filtering by status happens here, so every tab shows its count.
   const leads = useQuery({

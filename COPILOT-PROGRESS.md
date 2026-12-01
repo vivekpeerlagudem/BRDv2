@@ -528,3 +528,31 @@ Branch `feature/copilot-agent` (from `main` at e3fdaaf), in a separate worktree 
     the deal). AI failure never blocks the draft. The card links to /proposals/<id>; a person reviews and sends it.
     Not done (documented): a Word/PDF export made by the agent — the existing proposal page already downloads PDF and
     DOCX from the draft, so no separate document generator was added.
+76. **Orchestration for every action request (route 'fast:action', `intents.ts`).** Plain-language requests are parsed
+    by code: move <deal> [from <stage>] to <stage> · move my deals from X to Y (own deals, at most 5) · move this to X ·
+    change the close date of <deal> to <day> · mark <deal> as lost [because …] · convert <lead> · write a [follow-up |
+    proposal reminder | meeting recap | intro] e-mail for <record> · draft a proposal for <deal> [using … template] ·
+    create a task to <call someone> <when> · follow up on <record> · prepare me for tomorrow. Steps: find the records
+    (resolver) → plan → run each step through the policy engine and ledger (same tiers as the model's calls) → each
+    write read back → the answer is written from the results, one line per step ("1. Saved: … 2. Done: …"), stopping
+    at the first step that cannot be done and saying which step and why. Without a lost reason the Copilot asks for
+    it with the lost reasons as buttons (reason required; one older test now gives a reason in its question). A name
+    that matches nothing goes to the main model (it may know what "the buyer" means); several matches get buttons.
+    A recognised action request counts as CRM work for the scope gate. No model call on this route.
+77. **Multi-step jobs:** "follow up on X" = e-mail draft saved + follow-up task in 2 working days + a suggested next
+    step from the deal's state (proposal stage → call to walk through it; stalled → book a call). "Prepare me for
+    tomorrow" = `prepare_tomorrow` tool (code-written checklist: tasks due by end of tomorrow, own deals closing
+    within 7 days or past close date, proposals sent/viewed and not answered, stalled deals, leads to accept), each
+    item with action buttons (draft the reminder, follow up, move the close date, accept, open).
+78. **Next actions:** every answer ends with 1-3 one-click actions chosen by code (after a move: write a follow-up,
+    open; after a draft: open it, create a follow-up task; after an answer about a deal: move to the next stage, draft
+    a follow-up, create a task; lead: intro e-mail, convert). Summary fields `suggestions`, `checklist`, `choices`.
+79. **Act, don't chat (main model path).** A request to change something answered with text only (no write tool
+    tried, no question back, not a refusal), or a first-person claim of a change no tool made, gets ONE correction
+    note to call the tool or say which step cannot be done. Prompt copilot/v5: names are fine as tool arguments, tell
+    not-found from can't-see, report only what the tool result confirms.
+80. **Panel (agent UX):** step progress list (status lines, the current one is a role=status live region), result
+    cards with "Checked in the CRM", Open, Undo, Approve/Reject and "Draft saved"; "Which one do you mean?" / "Did you
+    mean…" buttons that re-ask with the full name; checklist with per-item buttons; next-action chips; after any action
+    all queries are refreshed so the board, record and timeline update at once; tool names moved into a collapsed
+    "CRM tools used". /leads?lead=<id> opens that lead's dialog (links from cards and chips).

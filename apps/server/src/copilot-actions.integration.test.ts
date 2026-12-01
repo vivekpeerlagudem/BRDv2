@@ -238,7 +238,8 @@ describe.skipIf(!hasTestDb())('Copilot actions and human control (PostgreSQL int
 
   it('close as lost and a follow-up draft: approval card and a pending suggestion; nothing is sent', async () => {
     const deal = await openDealOf('rocket');
-    const r = await ask('rocket', 'Mark this deal as lost', { type: 'deal', id: deal.id });
+    // The reason is required (asked for when missing, decision 76), so the request gives one.
+    const r = await ask('rocket', 'Mark this deal as lost because the budget was cut', { type: 'deal', id: deal.id });
     const card = r.actions[0];
     expect(card).toMatchObject({ tool: 'close_deal_lost', tier: 'approval' });
     expect((await kit.call('rocket', 'POST', `/copilot/actions/${card.id}/approve`)).json.status).toBe('approved');
