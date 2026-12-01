@@ -724,7 +724,9 @@ function LeadInbox() {
     queryKey: ['leads', 'inbox'],
     queryFn: () => get<{ id: string; receivedAt: string; payload: Record<string, string>; spamVerdict: string; dealId: string | null }[]>('/leads/inbox'),
   });
-  const formUrl = key ? `${location.protocol}//proposals.${location.host}/f?form=${key}` : '';
+  // The public lead form lives on the configured buyer origin (BUYER_ORIGIN), never a guessed subdomain.
+  const buyer = me.data?.settings.buyerOrigin ?? `${location.protocol}//proposals.${location.host}`;
+  const formUrl = key ? `${buyer}/f?form=${key}` : '';
   return (
     <div className="mt-8">
       <h2 className="mb-2 text-sm font-semibold text-muted">Inbound web-form submissions</h2>

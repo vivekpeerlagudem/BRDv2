@@ -148,6 +148,9 @@ export function createApp(ctx: AppContext, auth: identity.Auth): Hono<Env> {
         currency: s.defaultCurrency,
         aiEnabled: s.aiSettings.enabled,
         leadFormKey: a.role === 'admin' ? s.leadFormKey : undefined,
+        // Where public pages live (hosted lead form, proposal links): a separate buyer domain when hosted, or the same
+        // host as the app (e.g. behind one Cloudflare quick tunnel). Configuration only: BUYER_ORIGIN.
+        buyerOrigin: ctx.config.BUYER_ORIGIN.replace(/\/$/, ''),
         esignSimulated: ctx.esign.name === 'fake',
         aiSimulated: ctx.ai.simulated,
       },

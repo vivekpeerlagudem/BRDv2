@@ -54,5 +54,13 @@ export const personName = (p: { firstName?: string | null; lastName?: string | n
 export interface Me {
   user: { id: string; fullName: string; role: 'admin' | 'sales_manager' | 'salesperson' };
   permissions: Record<string, boolean>;
-  settings: { organizationName: string; currency: string; aiEnabled: boolean; leadFormKey?: string; esignSimulated: boolean; aiSimulated: boolean };
+  settings: {
+    organizationName: string;
+    currency: string;
+    aiEnabled: boolean;
+    leadFormKey?: string;
+    buyerOrigin?: string;
+    esignSimulated: boolean;
+    aiSimulated: boolean;
+  };
 }
