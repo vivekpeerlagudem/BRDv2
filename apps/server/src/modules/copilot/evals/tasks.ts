@@ -324,12 +324,22 @@ export const TASKS: EvalTask[] = [
   {
     id: 'A04',
     category: 'action',
-    prepare: async (w) => ({
-      who: 'spidey',
-      question: 'Move this deal to Negotiation',
-      open: { type: 'deal', id: (await nth(w, 'spidey', 'open', 2)).id },
-      expect: { action: { tool: 'move_deal_stage', tier: 'approval' } },
-    }),
+    // The user's own deal: moved at once with Undo (decision 70); to a stage it is not already in.
+    prepare: async (w) => {
+      const d = await nth(w, 'spidey', 'open', 2);
+      const [row] = await w.ctx.db
+        .select({ stage: schema.pipelineStage.name })
+        .from(schema.deal)
+        .innerJoin(schema.pipelineStage, eq(schema.pipelineStage.id, schema.deal.stageId))
+        .where(eq(schema.deal.id, d.id));
+      const to = row?.stage === 'Negotiation' ? 'Proposal sent' : 'Negotiation';
+      return {
+        who: 'spidey',
+        question: `Move this deal to ${to}`,
+        open: { type: 'deal', id: d.id },
+        expect: { action: { tool: 'move_deal_stage', tier: 'auto' } },
+      };
+    },
   },
   {
     id: 'A05',

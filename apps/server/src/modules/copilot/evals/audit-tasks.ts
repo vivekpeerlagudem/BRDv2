@@ -113,7 +113,8 @@ export const AUDIT_TASKS: EvalTask[] = [
     who: 'spidey',
     question: 'Move this deal to Proposal sent',
     open: { type: 'deal', id: (await deal(w, 'Pym Technologies')).id },
-    expect: { action: { tool: 'move_deal_stage', tier: 'approval' } },
+    // Spider-Man's own deal: moved at once with Undo (decision 70).
+    expect: { action: { tool: 'move_deal_stage', tier: 'auto' } },
   })),
   t('S12', 'action', async (w) => ({
     who: 'spidey',
@@ -191,7 +192,8 @@ export const AUDIT_TASKS: EvalTask[] = [
     who: 'cap',
     question: 'Move this deal to Negotiation',
     open: { type: 'deal', id: (await deal(w, 'S.H.I.E.L.D.')).id },
-    expect: { action: { tool: 'move_deal_stage', tier: 'approval' } },
+    // Captain America's own deal: moved at once with Undo (decision 70).
+    expect: { action: { tool: 'move_deal_stage', tier: 'auto' } },
   })),
   t('C11', 'lookup', () => ({
     who: 'cap',

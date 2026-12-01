@@ -490,3 +490,16 @@ Branch `feature/copilot-agent` (from `main` at e3fdaaf), in a separate worktree 
 69. **Leads are full records:** tasks, notes and calls may sit on a lead (`related_type` 'lead'; no schema change was
     needed: the columns had no check constraint), with timeline anchors of type lead; the lead dialog shows tasks, a
     note form and the timeline (`apps/web/src/pages/record-work.tsx`, reused for other records later).
+70. **Stage moves really happen (policy change).** `move_deal_stage` on the user's OWN deal is AUTO: done at once,
+    with Undo for 7 days (new admin autonomy switch `move_deal_stage`, default on); anyone else's deal stays an
+    APPROVAL card and approving executes it. Plain-language stages ("proposal" → Proposal sent), optional `fromStage`
+    ("from Discovery to Negotiation": refused with the deal's real stage when it is elsewhere), "already in that
+    stage" and won/lost targets are explained instead of making a useless card. History rows get actor_type 'ai' with
+    the user as actor; the timeline shows "Copilot on behalf of <user>" (every Copilot write runs as the real user
+    renamed so: `onBehalfOf`). Undo puts back the stage, its time-in-stage, last activity and a stalled flag the move
+    cleared. Older tests that expected a card for a rep's own move now run with that autonomy switched off (same
+    assertions); the audit and core eval expect AUTO for own-deal moves.
+71. **Verified writes.** Every Copilot write is read back from the database by id after it runs (`verify.ts`); a write
+    that is not there is a failure (COPILOT_NOT_VERIFIED), never "done". Action events carry `verified` and `href`.
+72. **Evals leave the data as they found it:** after grading, the harness undoes each task's automatic changes, so a
+    real stage move in one question does not change what later questions see.

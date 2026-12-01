@@ -99,6 +99,93 @@ describe.skipIf(!hasTestDb())('Copilot agent (PostgreSQL integration)', () => {
     });
   });
 
+  describe('stage moves that really happen', () => {
+    const stageOf = async (dealId: string) => {
+      const [row] = await kit.ctx.db
+        .select({ stage: schema.pipelineStage.name, rowVersion: schema.deal.rowVersion })
+        .from(schema.deal)
+        .innerJoin(schema.pipelineStage, eq(schema.pipelineStage.id, schema.deal.stageId))
+        .where(eq(schema.deal.id, dealId));
+      return row!;
+    };
+    const lastHistory = async (dealId: string) => {
+      const rows = await kit.ctx.db
+        .select()
+        .from(schema.dealStageHistory)
+        .where(eq(schema.dealStageHistory.dealId, dealId))
+        .orderBy(schema.dealStageHistory.changedAt);
+      return rows.at(-1)!;
+    };
+
+    it("the user's own deal moves at once (typo in the stage), recorded as the Copilot on the user's behalf, with Undo", async () => {
+      const pym = await dealNamed(`Pym Technologies ${EN_DASH} Sensor hub`);
+      const before = await stageOf(pym.id);
+      kit.ai.enqueueConverse({ toolCalls: [{ name: 'move_deal_stage', input: { deal: 'pym', stage: 'proposal' } }] }, { text: 'Moved.' });
+      const r = await ask('spidey', 'move pym to proposal');
+      expect(r.actions).toHaveLength(1);
+      expect(r.actions[0]).toMatchObject({ tool: 'move_deal_stage', tier: 'auto', status: 'executed', undoable: true, verified: true });
+      expect((await stageOf(pym.id)).stage).toBe('Proposal sent');
+      const h = await lastHistory(pym.id);
+      expect(h).toMatchObject({ actorType: 'ai', actorUserId: w.users.spidey });
+      const timeline = await crm.getTimeline(kit.ctx, await actorOf('spidey'), { relatedType: 'deal', relatedId: pym.id }, { limit: 5 });
+      expect(timeline[0]).toMatchObject({ eventType: 'stage_changed', actorName: 'Copilot on behalf of Spider-Man' });
+
+      const { undoAction } = await import('./modules/copilot/actions.ts');
+      await undoAction(kit.ctx, await actorOf('spidey'), r.actions[0]!.id);
+      expect((await stageOf(pym.id)).stage).toBe(before.stage);
+    });
+
+    it('"from <stage> to <stage>": moves when the deal is in the from-stage, explains when it is not', async () => {
+      const sanctum = (await kit.ctx.db.select().from(schema.deal).where(eq(schema.deal.ownerId, w.users.spidey))).find((d) => d.name.startsWith('Sanctum'))!;
+      expect((await stageOf(sanctum.id)).stage).toBe('Discovery');
+      kit.ai.enqueueConverse(
+        { toolCalls: [{ name: 'move_deal_stage', input: { deal: 'sanctum clinics', fromStage: 'qualification', stage: 'negotiation' } }] },
+        { text: 'It is not in Qualification.' },
+      );
+      const wrong = await ask('spidey', 'move sanctum clinics from qualification to negotiation');
+      expect(wrong.actions).toHaveLength(0);
+      expect((await stageOf(sanctum.id)).stage).toBe('Discovery');
+
+      kit.ai.reset();
+      kit.ai.enqueueConverse(
+        { toolCalls: [{ name: 'move_deal_stage', input: { deal: 'sanctum clinics', fromStage: 'discovery', stage: 'negotiation' } }] },
+        { text: 'Moved.' },
+      );
+      const right = await ask('spidey', 'move sanctum clinics from discovery to negotiation');
+      expect(right.actions[0]).toMatchObject({ status: 'executed', verified: true });
+      expect((await stageOf(sanctum.id)).stage).toBe('Negotiation');
+    });
+
+    it('"move this to …" uses the record open on the screen', async () => {
+      const stark = await dealNamed(`Stark Industries ${EN_DASH} ERP integration`);
+      kit.ai.enqueueConverse({ toolCalls: [{ name: 'move_deal_stage', input: { deal: 'this', stage: 'Negotiation' } }] }, { text: 'Moved.' });
+      const r = await ask('spidey', 'move this to negotiation', { open: { type: 'deal', id: stark.id } });
+      expect(r.actions[0]).toMatchObject({ status: 'executed' });
+      expect((await stageOf(stark.id)).stage).toBe('Negotiation');
+    });
+
+    it("someone else's deal: an approval card; approving it moves the deal", async () => {
+      const stark = await dealNamed(`Stark Industries ${EN_DASH} ERP integration`);
+      kit.ai.enqueueConverse({ toolCalls: [{ name: 'move_deal_stage', input: { deal: 'stark erp', stage: 'Proposal sent' } }] }, { text: 'Card ready.' });
+      const r = await ask('cap', 'Move Stark ERP back to proposal sent');
+      expect(r.actions[0]).toMatchObject({ tool: 'move_deal_stage', tier: 'approval', status: 'proposed' });
+      expect((await stageOf(stark.id)).stage).toBe('Negotiation');
+      const { approveAction } = await import('./modules/copilot/actions.ts');
+      const approved = await approveAction(kit.ctx, await actorOf('cap'), r.actions[0]!.id);
+      expect(approved).toMatchObject({ status: 'approved', verified: true });
+      expect((await stageOf(stark.id)).stage).toBe('Proposal sent');
+      expect(await lastHistory(stark.id)).toMatchObject({ actorType: 'ai', actorUserId: w.users.cap });
+    });
+
+    it('a stage that does not exist or a closed stage is explained, nothing changes', async () => {
+      kit.ai.enqueueConverse({ toolCalls: [{ name: 'move_deal_stage', input: { deal: 'pym', stage: 'Closed Won' } }] }, { text: 'Cannot.' });
+      const r = await ask('spidey', 'move pym to closed won');
+      expect(r.actions).toHaveLength(0);
+      const content = JSON.stringify(kit.ai.converseCalls.at(-1)?.messages);
+      expect(content).toMatch(/won/i);
+    });
+  });
+
   describe('leads are full records', () => {
     it('a task and a note go on the lead itself and show on its timeline', async () => {
       const [carol] = await kit.ctx.db.select().from(schema.lead).where(eq(schema.lead.name, 'Carol Danvers'));

@@ -41,6 +41,10 @@ export interface ActionEvent {
   summary: string;
   target: { type: string; id: string } | null;
   undoable: boolean;
+  /** The change was read back from the database after it ran (only verified changes are reported as done). */
+  verified: boolean;
+  /** Where the result can be opened in the CRM (the record, the draft, the proposal). */
+  href: string | null;
 }
 export interface ToolExecution {
   content: string;

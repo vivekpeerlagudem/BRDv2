@@ -53,7 +53,7 @@ describe.skipIf(!hasTestDb())('Copilot administration and budgets (PostgreSQL in
       acceptSlaHours: 6,
     });
     expect(p.status, p.text).toBe(200);
-    expect(p.json.settings.autonomy).toEqual({ create_task: true, add_ai_note: false, set_lead_score: true });
+    expect(p.json.settings.autonomy).toEqual({ create_task: true, add_ai_note: false, set_lead_score: true, move_deal_stage: true });
     expect(p.json.settings.calendar).toMatchObject({ start: '09:00', holidays: ['2026-12-25'] });
     expect(p.json.settings.acceptSlaHours).toBe(6);
     expect((await kit.call('admin', 'PATCH', '/admin/copilot/settings', { acceptSlaHours: 0 })).status).toBe(400);
