@@ -270,7 +270,7 @@ export const task = pgTable(
     id: id(),
     title: text('title').notNull(),
     description: text('description'),
-    relatedType: text('related_type').$type<'company' | 'contact' | 'deal'>().notNull(),
+    relatedType: text('related_type').$type<'company' | 'contact' | 'deal' | 'lead'>().notNull(),
     relatedId: uuid('related_id').notNull(),
     assigneeId: uuid('assignee_id')
       .notNull()
@@ -288,7 +288,7 @@ export const task = pgTable(
 export const note = pgTable('note', {
   id: id(),
   body: text('body').notNull(),
-  relatedType: text('related_type').$type<'company' | 'contact' | 'deal'>().notNull(),
+  relatedType: text('related_type').$type<'company' | 'contact' | 'deal' | 'lead'>().notNull(),
   relatedId: uuid('related_id').notNull(),
   authorId: uuid('author_id')
     .notNull()
@@ -302,7 +302,7 @@ export const activityLog = pgTable('activity_log', {
   durationMinutes: integer('duration_minutes'),
   outcome: text('outcome'),
   notes: text('notes'),
-  relatedType: text('related_type').$type<'company' | 'contact' | 'deal'>().notNull(),
+  relatedType: text('related_type').$type<'company' | 'contact' | 'deal' | 'lead'>().notNull(),
   relatedId: uuid('related_id').notNull(),
   loggedBy: uuid('logged_by')
     .notNull()

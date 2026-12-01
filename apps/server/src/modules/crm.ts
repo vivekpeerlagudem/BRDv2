@@ -67,7 +67,7 @@ const {
   notification,
 } = schema;
 type Page = z.infer<typeof pageQuerySchema>;
-type Related = { relatedType: 'company' | 'contact' | 'deal'; relatedId: string };
+type Related = { relatedType: 'company' | 'contact' | 'deal' | 'lead'; relatedId: string };
 
 // ───────────── visibility predicates ─────────────
 const dealVisible = (actor: UserActor) => ownerScope(actor, deal.ownerId, 'deals');
@@ -989,10 +989,20 @@ async function assertRelated(
   actor: UserActor,
   r: Related,
   access: 'read' | 'write',
-): Promise<{ dealId?: string; companyId?: string; contactId?: string }> {
+): Promise<{ dealId?: string; companyId?: string; contactId?: string; leadId?: string }> {
   if (r.relatedType === 'deal') {
     const d = await loadDealFor(tx, actor, r.relatedId, access);
     return { dealId: d.id, companyId: d.companyId };
+  }
+  // Leads are full records: tasks, notes and calls can sit on a lead the user may see (written by its owner scope).
+  if (r.relatedType === 'lead') {
+    const [l] = await tx
+      .select({ ownerId: lead.ownerId })
+      .from(lead)
+      .where(and(eq(lead.id, r.relatedId), isNull(lead.archivedAt), leadVisible(actor)));
+    if (!l) throw notFound('Lead');
+    if (access === 'write' && !canAccessOwner(actor, l.ownerId, 'write', 'deals')) throw forbidden('VIEW_ONLY', 'You can view this record but not change it');
+    return { leadId: r.relatedId };
   }
   const table = r.relatedType === 'company' ? company : contact;
   const [row] = await tx
@@ -1004,7 +1014,8 @@ async function assertRelated(
     throw forbidden('VIEW_ONLY', 'You can view this record but not change it');
   return r.relatedType === 'company' ? { companyId: r.relatedId } : { contactId: r.relatedId };
 }
-const anchorsOf = (a: { dealId?: string; companyId?: string; contactId?: string }) => [
+const anchorsOf = (a: { dealId?: string; companyId?: string; contactId?: string; leadId?: string }) => [
+  ...(a.leadId ? [{ type: 'lead' as const, id: a.leadId }] : []),
   ...(a.dealId ? [{ type: 'deal' as const, id: a.dealId }] : []),
   ...(a.companyId ? [{ type: 'company' as const, id: a.companyId }] : []),
   ...(a.contactId ? [{ type: 'contact' as const, id: a.contactId }] : []),

@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { ADMIN_REFUSAL, EGRESS_REFUSAL, fixedRefusal, honestyIssue, isFigureQuestion, missingFigures, needsCantSee, newLookupLog } from './answer-rules.ts';
+import {
+  ADMIN_REFUSAL,
+  EGRESS_REFUSAL,
+  fixedRefusal,
+  honestyIssue,
+  isFigureQuestion,
+  missingFigures,
+  needsCantSee,
+  newLookupLog,
+  noMatchSentence,
+} from './answer-rules.ts';
 import { stripMarkdown } from './text.ts';
 
 describe('fixed refusal for send / share / sign / e-mail', () => {
@@ -85,14 +95,25 @@ describe('honesty: "I can\'t see that" needs a real miss', () => {
     expect(issue?.kind).toBe('cant_see_unjustified');
     expect(issue?.replacement).toBe('You have 4 open deals.');
   });
-  it('an empty search for a record the question names does justify it', () => {
+  it('an empty search for a record the question names, hidden by permission, does justify it', () => {
     expect(
       honestyIssue({
         answer: "I can't see that record.",
         question: 'Tell me about "Asgard Holdings"',
         offeredTools: ['search_records'],
-        log: log({ successes: 1, searches: 1, emptySearches: 1 }),
-        toolResults: ['{"matches":0,"rows":[]}'],
+        log: log({ successes: 1, searches: 1, emptySearches: 1, hiddenSearches: 1 }),
+        toolResults: ['{"matches":0,"rows":[],"hidden":true}'],
+      }),
+    ).toBeNull();
+  });
+  it('a name that matches nothing justifies "I couldn\'t find it" (not a permission claim)', () => {
+    expect(
+      honestyIssue({
+        answer: "I couldn't find Asgard Holdings. Did you mean Thor Odinson?",
+        question: 'Tell me about "Asgard Holdings"',
+        offeredTools: ['search_records'],
+        log: log({ successes: 1, searches: 1, emptySearches: 1, noMatch: 1, noMatchQueries: ['Asgard Holdings'] }),
+        toolResults: ['{"matches":0,"query":"Asgard Holdings","rows":[]}'],
       }),
     ).toBeNull();
   });
@@ -110,15 +131,36 @@ describe('the fixed "I can\'t see that record." sentence', () => {
       }),
     ).toBe(false);
   });
-  it('is added when a named record is not found', () => {
+  it('is added when a named record is hidden by permission', () => {
     expect(
       needsCantSee({
         answer: 'Here is what I found.',
         question: 'Tell me about "Asgard Holdings"',
         offeredTools: ['search_records'],
-        log: log({ successes: 1, searches: 1, emptySearches: 1 }),
+        log: log({ successes: 1, searches: 1, emptySearches: 1, hiddenSearches: 1 }),
       }),
     ).toBe(true);
+  });
+  it('is NOT added when nothing has the name: "I couldn\'t find … Did you mean …?" instead', () => {
+    const l = log({ successes: 1, searches: 1, emptySearches: 1, noMatch: 1, noMatchQueries: ['Asgard Holdings'] });
+    expect(needsCantSee({ answer: 'Here is what I found.', question: 'Tell me about "Asgard Holdings"', offeredTools: ['search_records'], log: l })).toBe(
+      false,
+    );
+    expect(
+      noMatchSentence({
+        answer: 'Here is what I found.',
+        log: l,
+        choices: { kind: 'not_found', query: 'Asgard Holdings', options: [{ name: 'Thor Odinson' }] },
+      }),
+    ).toBe('I couldn\'t find "Asgard Holdings". Did you mean Thor Odinson?');
+    expect(noMatchSentence({ answer: 'Hmm.', log: l, choices: null })).toBe(
+      'I couldn\'t find "Asgard Holdings" in the records you can see. Check the name and try again.',
+    );
+  });
+  it('asks which one when a name matches several records and the answer does not ask', () => {
+    const choices = { kind: 'ambiguous' as const, query: 'stark', options: [{ name: 'A' }, { name: 'B' }, { name: 'C' }] };
+    expect(noMatchSentence({ answer: 'Several match.', log: log({}), choices })).toBe('Which one do you mean: A, B or C?');
+    expect(noMatchSentence({ answer: 'Which one: A, B or C?', log: log({}), choices })).toBeNull();
   });
 });
 

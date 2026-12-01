@@ -7,6 +7,7 @@
  * Anything still invalid gets a short, actionable error from the policy engine.
  */
 import type { z } from 'zod';
+import { type ResolveKind, resolveToAlias } from './resolver.ts';
 import { type ToolDef, type ToolEnv, visibleUsers } from './tools.ts';
 
 const DAY = 86_400_000;
@@ -48,6 +49,19 @@ export function dateRange(word: string, now: Date, timeZone: string): { from: st
 const DATE_KEYS = new Set(['from', 'to', 'due', 'date', 'closeDate', 'since', 'until']);
 const USER_KEYS = new Set(['owner', 'assignee', 'to_user', 'user']);
 const RECORD_KEYS = new Set(['ref', 'record', 'lead', 'deal', 'company', 'person', 'contact', 'proposal', 'related']);
+const ALL_KINDS: ResolveKind[] = ['deal', 'lead', 'company', 'contact', 'proposal'];
+/** Which kinds of record each argument name stands for (what the resolver searches). */
+const RECORD_KINDS: Record<string, ResolveKind[]> = {
+  deal: ['deal'],
+  lead: ['lead'],
+  company: ['company'],
+  person: ['contact'],
+  contact: ['contact'],
+  proposal: ['proposal'],
+  related: ['deal', 'lead', 'company', 'contact'],
+  record: ['lead', 'deal', 'contact', 'company'],
+  ref: ALL_KINDS,
+};
 const ALIAS = /^[A-Z]\d{1,4}$/;
 
 function enumValues(field: z.ZodType | undefined): string[] | null {
@@ -135,7 +149,8 @@ export async function normalizeToolInput(env: ToolEnv, tool: ToolDef, raw: unkno
       if (ALIAS.test(clean)) v = clean;
       else {
         const hit = Object.entries(env.turn.aliases.toJSON()).find(([, ref]) => ref.label.toLowerCase() === clean.toLowerCase());
-        if (hit) v = hit[0];
+        // A name (typo, partial, dash or case variant, "this"): the one resolver finds the record or explains why not.
+        v = hit ? hit[0] : await resolveToAlias(env, clean, RECORD_KINDS[key] ?? ALL_KINDS);
       }
     }
     out[key] = v;

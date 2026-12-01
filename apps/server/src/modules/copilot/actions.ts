@@ -84,11 +84,11 @@ const quote = (s: string) => `"${s.length > 60 ? `${s.slice(0, 60)}…` : s}"`;
 /** Model-written free text: plain text only (no links, images, markup), length-capped. */
 const plain = (s: string, max: number) => cleanAnswer(s).text.replace(/\s+/g, ' ').trim().slice(0, max);
 
-/** Resolves an alias to a deal, company or person the user can see — through the scoped services. */
-async function relatedRecord(env: ToolEnv, alias: string): Promise<RecordRef & { type: 'deal' | 'company' | 'contact'; rowVersion: number }> {
+/** Resolves an alias to a deal, lead, company or person the user can see — through the scoped services. */
+async function relatedRecord(env: ToolEnv, alias: string): Promise<RecordRef & { type: 'deal' | 'company' | 'contact' | 'lead'; rowVersion: number }> {
   const ref = env.turn.aliases.resolve(alias, 'deal', 'company', 'contact', 'lead');
-  if (ref.type === 'lead') throw rule('UNSUPPORTED_TARGET', 'Tasks, notes and activities go on a deal, company or person, not on a lead.');
   const { ctx, actor } = env;
+  if (ref.type === 'lead') return { ...ref, type: 'lead', rowVersion: (await crm.getLead(ctx, actor, ref.id)).rowVersion };
   if (ref.type === 'deal') return { ...ref, type: 'deal', rowVersion: (await crm.getDeal(ctx, actor, ref.id)).rowVersion };
   if (ref.type === 'company') return { ...ref, type: 'company', rowVersion: (await crm.getCompany(ctx, actor, ref.id)).rowVersion };
   return { ...ref, type: 'contact', rowVersion: (await crm.getContact(ctx, actor, ref.id)).rowVersion };
@@ -230,10 +230,10 @@ const createTask = write(
   {
     name: 'create_task',
     description:
-      'Create a follow-up task for the user on a deal, company or person (AUTO: done at once, the user can undo it). Use for reminders and next steps. Due date YYYY-MM-DD.',
+      'Create a follow-up task for the user on a deal, lead, company or person (AUTO: done at once, the user can undo it). Use for reminders and next steps. Due date YYYY-MM-DD.',
     tier: 'auto',
     roles: ALL,
-    input: z.object({ related: refInput('the deal, company or person'), title: z.string().trim().min(3).max(120), due: isoDay }),
+    input: z.object({ related: refInput('the deal, lead, company or person'), title: z.string().trim().min(3).max(120), due: isoDay }),
   },
   async (env, input) => {
     const r = await relatedRecord(env, input.related);
@@ -270,10 +270,10 @@ const addAiNote = write(
   {
     name: 'add_ai_note',
     description:
-      'Save a short note on a deal, company or person, labelled "AI-generated" (AUTO: done at once, the user can undo it). Plain text, at most 1,000 characters.',
+      'Save a short note on a deal, lead, company or person, labelled "AI-generated" (AUTO: done at once, the user can undo it). Plain text, at most 1,000 characters.',
     tier: 'auto',
     roles: ALL,
-    input: z.object({ related: refInput('the deal, company or person'), text: z.string().trim().min(3).max(1000) }),
+    input: z.object({ related: refInput('the deal, lead, company or person'), text: z.string().trim().min(3).max(1000) }),
   },
   async (env, input) => {
     const r = await relatedRecord(env, input.related);
@@ -575,11 +575,11 @@ const logActivity = write(
   {
     name: 'log_activity',
     description:
-      'Log a call or meeting that took place, on a deal, company or person (APPROVAL: a person must confirm the contact happened, because it stops the first-contact clock).',
+      'Log a call or meeting that took place, on a deal, lead, company or person (APPROVAL: a person must confirm the contact happened, because it stops the first-contact clock).',
     tier: 'approval',
     roles: ALL,
     input: z.object({
-      related: refInput('the deal, company or person'),
+      related: refInput('the deal, lead, company or person'),
       kind: z.enum(['call', 'meeting']),
       summary: z.string().trim().min(2).max(255),
       occurredOn: isoDay.optional(),
@@ -978,7 +978,7 @@ export async function undoAction(ctx: AppContext, actor: UserActor, id: string) 
   ctx.logger.info({ actionId: id, tool: row.tool, tier: 'auto', outcome: 'undone' }, 'copilot action decided');
   return toEvent(ctx, updated);
 }
-const anchorFor = (r: { relatedType: string; relatedId: string }) => [{ type: r.relatedType as 'deal' | 'company' | 'contact', id: r.relatedId }];
+const anchorFor = (r: { relatedType: string; relatedId: string }) => [{ type: r.relatedType as 'deal' | 'company' | 'contact' | 'lead', id: r.relatedId }];
 
 /** Lists the user's own cards ("pending") or automatic changes ("done", last 30 days). */
 export async function listActions(ctx: AppContext, actor: UserActor, view: 'pending' | 'done') {

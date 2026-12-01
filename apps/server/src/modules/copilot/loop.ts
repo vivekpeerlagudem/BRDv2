@@ -30,9 +30,10 @@ import {
   missingFigures,
   needsCantSee,
   newLookupLog,
+  noMatchSentence,
 } from './answer-rules.ts';
 import { factsFromToolResults } from './facts.ts';
-import { type ActionEvent, CAPS, executeTool, type ToolCall } from './policy.ts';
+import { type ActionEvent, CAPS, executeTool, type RecordChoices, type ToolCall } from './policy.ts';
 import { PROMPT_VERSION, sessionBlock, systemPrompt } from './prompt.ts';
 import { loadCopilotSettings, modelFor } from './settings.ts';
 import { cleanAnswer, formatMoney, newNonce, stripMarkdown, ungroundedNumbers } from './text.ts';
@@ -49,6 +50,7 @@ export type CopilotEvent =
   | { event: 'reset'; data: Record<string, never> }
   | { event: 'tool'; data: { name: string; status: 'started' | 'done'; ok?: boolean } }
   | { event: 'action'; data: ActionEvent }
+  | { event: 'choices'; data: RecordChoices }
   | { event: 'done'; data: RunSummary }
   | { event: 'error'; data: { code: string; message: string } };
 
@@ -84,6 +86,8 @@ export interface RunSummary {
   model: string;
   /** Figures in the answer that no tool result of the turn contains (shown in the warning line). */
   unverified: string[];
+  /** A record name matched several records or none: the options, shown as buttons. */
+  choices: RecordChoices | null;
 }
 export interface RunResult extends RunSummary {
   /** Everything said in this run, for the conversation store (never for logs). */
@@ -225,6 +229,7 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
   const readCache = new Map<string, Awaited<ReturnType<typeof executeTool>>>();
   const newMessages: AiMessage[] = [];
   let openAliasName: string | null = null;
+  let choices: RecordChoices | null = null;
   /** How the run was answered: 'fast:template', 'fast:phrase' or 'main' (stored on agent_run). */
   let route: string | null = null;
   const usedAliases: string[] = [];
@@ -287,7 +292,19 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
       },
       'copilot run finished',
     );
-    const summary: RunSummary = { runId, status, answer, flags, sources, actions, tainted: turn.tainted, simulated: ctx.ai.simulated, model, unverified };
+    const summary: RunSummary = {
+      runId,
+      status,
+      answer,
+      flags,
+      sources,
+      actions,
+      tainted: turn.tainted,
+      simulated: ctx.ai.simulated,
+      model,
+      unverified,
+      choices,
+    };
     emit({ event: 'done', data: summary });
     return {
       ...summary,
@@ -414,6 +431,7 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
   const open = await openRecord(ctx, actor, input.open);
   const openAlias = open ? { ...open, alias: turn.aliases.alias(open.type, open.id, open.label) } : null;
   openAliasName = openAlias?.alias ?? null;
+  turn.open = open;
   // Only the tools this kind of question needs (keyword rules, see tool-select.ts); a caller's explicit list wins.
   const offered: ToolDef[] = input.tools
     ? roleTools.filter((t) => input.tools?.includes(t.name))
@@ -619,11 +637,15 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
         const done = cached ?? (await executeTool(env, c));
         if (key && !cached && done.outcome === 'ok') readCache.set(key, done);
         logLookup(lookups, c.name, done.outcome, done.content);
-        if (done.outcome === 'ok') usedAliases.push(...aliasesInArgs(c.input, turn.aliases));
+        if (done.outcome === 'ok') usedAliases.push(...aliasesInArgs(done.input ?? c.input, turn.aliases));
         emit({ event: 'tool', data: { name: c.name, status: 'done', ok: !done.isError } });
         if (done.action) {
           actions.push(done.action);
           emit({ event: 'action', data: done.action });
+        }
+        if (done.choices) {
+          choices = done.choices;
+          emit({ event: 'choices', data: done.choices });
         }
         ctx.logger.info({ runId, requestId: input.requestId, tool: c.name, tier: done.tier, outcome: done.outcome }, 'copilot tool call');
         return done;
@@ -790,6 +812,16 @@ export async function runAgent(ctx: AppContext, input: RunInput): Promise<RunRes
       const tail = `\n\n${CANT_SEE_SENTENCE}`;
       answer += tail;
       flags.push('not_visible');
+      emit({ event: 'delta', data: { text: tail } });
+    }
+    // A name that matched nothing, or several records: "I couldn't find X. Did you mean …?" / "Which one do you mean …?"
+    // (set inside the tool-call closure, so TypeScript cannot see it change)
+    const picked = choices as RecordChoices | null;
+    const unmatched = noMatchSentence({ answer, log: lookups, choices: picked });
+    if (unmatched) {
+      const tail = `\n\n${unmatched}`;
+      answer += tail;
+      flags.push(picked?.kind === 'ambiguous' ? 'asked_which_record' : 'no_match');
       emit({ event: 'delta', data: { text: tail } });
     }
     break;

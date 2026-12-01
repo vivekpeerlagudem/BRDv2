@@ -1046,7 +1046,7 @@ function eventStyle(type: string, automated: boolean): { icon: LucideIcon; tint:
 }
 
 /** BR-TIM-001..004: one chronological history with a type filter; every event shows who did it and when. */
-export function Timeline({ type, id }: { type: 'deal' | 'company' | 'contact'; id: string }) {
+export function Timeline({ type, id }: { type: 'deal' | 'company' | 'contact' | 'lead'; id: string }) {
   const qc = useQueryClient();
   const [filter, setFilter] = useState('');
   const q = useQuery({

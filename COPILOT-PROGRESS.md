@@ -468,3 +468,25 @@ Notes for whoever resumes:
   from the owner's manual review, next steps) and COPILOT-PRD.md (product requirements, safety model, metrics, roadmap,
   open decisions) added at the repo root; CLAUDE.md points to both. Documents only, no code change.
 - Next step: fix known issues 1-9 in COPILOT-HANDOFF.md section 7, test-first.
+
+## Agent build: "a real CRM agent, not a chatbot" (2026-12-01)
+Branch `feature/copilot-agent` (from `main` at e3fdaaf), in a separate worktree `C:\dev\BRDv2-agent` because
+`C:\dev\BRDv2` holds someone's uncommitted Cloudflare-deploy work on `deploy/cloudflare` (left untouched).
+
+65. **Worktree.** All agent work happens in `C:\dev\BRDv2-agent` (same database, same .env.local copied, git-ignored).
+66. **One record resolver** (`modules/copilot/resolver.ts`) for every tool argument that names a record (deal, lead,
+    company, person, proposal, related, record, ref): forgiving matching (case, accents, every dash, punctuation,
+    "S.H.I.E.L.D."→"shield", typos by edit distance, prefixes, partial names, a lead's company name), candidates ONLY
+    from the scoped list functions run as the user. A company counts as its open deals for deal requests (one open
+    deal = that deal); a person matched only through their company's name gives way to that company's deal; a
+    converted lead gives way to the person it became. One match → act; several → `ambiguous` result with options
+    (choices event → buttons; nothing is done); none → `no_match` with the closest names ("Did you mean …?").
+67. **"this" / "it" / "this deal"** resolve to the record open on the screen (turn.open).
+68. **"I can't see that record" only for permission.** When nothing visible matches, one unscoped name check (names
+    compared in memory, nothing returned or shown) tells a hidden record (→ "I can't see that record.") from a name that
+    matches nothing (→ "I couldn't find "X". Did you mean A or B?"). This reveals only that some record by that name
+    exists, nothing about it; accepted as the requested behaviour. Three older tests that expected "can't see" for any
+    empty search were updated to the new rule (still asserting the sentence for a hidden record).
+69. **Leads are full records:** tasks, notes and calls may sit on a lead (`related_type` 'lead'; no schema change was
+    needed: the columns had no check constraint), with timeline anchors of type lead; the lead dialog shows tasks, a
+    note form and the timeline (`apps/web/src/pages/record-work.tsx`, reused for other records later).

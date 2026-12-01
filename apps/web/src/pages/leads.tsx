@@ -27,6 +27,7 @@ import {
 } from '../lib/ui.tsx';
 import { AssignmentBanner } from './copilot-assignments.tsx';
 import { ActionError, type Column, SortableTable } from './crm.tsx';
+import { RecordWork } from './record-work.tsx';
 
 type LeadStatus = 'new' | 'working' | 'qualified' | 'unqualified' | 'converted';
 interface LeadRow {
@@ -364,7 +365,7 @@ function LeadDetailsDialog({
 }) {
   const at = STEPS.indexOf(lead.status);
   return (
-    <Dialog open onClose={onClose} title={lead.name}>
+    <Dialog open onClose={onClose} title={lead.name} wide>
       <div className="space-y-4">
         <ol aria-label="Lead progress" className="flex items-center gap-1">
           {STEPS.map((s, i) => {
@@ -418,6 +419,7 @@ function LeadDetailsDialog({
             {lead.notes || <span className="text-muted">No notes yet.</span>}
           </p>
         </div>
+        <RecordWork type="lead" id={lead.id} canWrite={Boolean(onEdit)} />
         {lead.status === 'converted' && (
           <div className="rounded-md border border-green-200 bg-green-50 px-3 py-2">
             <p className="mb-1 text-[13px] font-medium text-green-800">Converted</p>
